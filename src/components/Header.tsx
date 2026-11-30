@@ -13,6 +13,7 @@ export function Header() {
           <NavLink href="/" className="nav-home">Home</NavLink>
           <NavLink href="/wall">Wall</NavLink>
           <NavLink href="/pledges">My pledges</NavLink>
+          <NavLink href="/vouches">My vouches</NavLink>
           <NavLink href="/create">New pledge</NavLink>
           <ConnectWallet />
         </div>

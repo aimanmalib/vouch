@@ -99,7 +99,7 @@ describe('coin selection + input paths', () => {
     const walletUtxos = await gatherWalletUtxos(w.manager, provider, 'chipnet');
     expect(() =>
       buildLock({ provider, walletUtxos, walletAddress: w.address('receive', 0), contractAddress: w.address('receive', 9), stake: 20_000n }),
-    ).toThrow('Wallet has 5000 sats; need 20000 + fees');
+    ).toThrow('Wallet has 5000 sats across 2 coins; need 20000 + fees. Coins on different addresses are combined automatically.');
   });
 
   it('end to end: lock spends coins from several addresses, each signed by its own key; change to receive/0', async () => {

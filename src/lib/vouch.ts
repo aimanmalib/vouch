@@ -211,8 +211,12 @@ export function buildLock<T extends SpendableUtxo & { address?: string }>(o: {
 }): { builder: TransactionBuilder; inputs: T[] } {
   const inputs = selectLockUtxos(o.walletUtxos, o.stake);
   if (!inputs) {
-    const total = o.walletUtxos.filter((u) => !u.token).reduce((s, u) => s + u.satoshis, 0n);
-    throw new Error(`Wallet has ${total} sats; need ${o.stake} + fees`);
+    const plain = o.walletUtxos.filter((u) => !u.token);
+    const total = plain.reduce((s, u) => s + u.satoshis, 0n);
+    const coins = plain.length;
+    throw new Error(
+      `Wallet has ${total} sats across ${coins} coin${coins === 1 ? '' : 's'}; need ${o.stake} + fees. Coins on different addresses are combined automatically.`,
+    );
   }
   const builder = new TransactionBuilder({ provider: o.provider });
   for (const u of inputs) builder.addInput(u, placeholderP2PKHUnlocker(u.address ?? o.walletAddress));

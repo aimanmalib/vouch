@@ -119,3 +119,30 @@
   padding: 10px 16px; border-radius: 999px; background: var(--ink, #111); color: #fff;
   font-weight: 600; font-size: 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.25); pointer-events: none;
 }
+
+/* Suggested beneficiaries on create */
+.suggest-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.suggest-chip {
+  border: 1.5px solid var(--line-strong);
+  background: var(--white);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.suggest-chip:hover, .suggest-chip.is-on { border-color: var(--mint-deep); background: var(--keep-tint); }
+
+/* Public pledge + TVL chart */
+.public-pledge .panel { margin-top: 8px; }
+.listing-edit .field { margin-top: 10px; }
+.tvl-chart { margin: 18px 0 8px; background: var(--white); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 14px 16px; }
+.tvl-chart figcaption { font-weight: 700; margin: 0 0 8px; }
+.tvl-chart svg { width: 100%; height: auto; display: block; }
+.tvl-area { fill: var(--keep-tint, #d8efe6); }
+.tvl-line { stroke: var(--mint-deep, #1f7a5c); stroke-width: 2; }
+.count-line { stroke: var(--ink, #222); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.tvl-legend { display: flex; flex-wrap: wrap; gap: 16px; list-style: none; margin: 8px 0 0; padding: 0; font-size: 0.875rem; }
+.swatch { display: inline-block; width: 14px; height: 4px; margin-right: 6px; vertical-align: middle; }
+.swatch-tvl { background: var(--mint-deep, #1f7a5c); }
+.swatch-count { background: var(--ink, #222); }

@@ -10,6 +10,7 @@ import type { WallState } from '@/lib/wall';
 import { StatsStrip } from '@/components/StatsStrip';
 import { SealSymbols } from '@/components/SealSymbols';
 import { WallCardView } from './WallCard';
+import { TvlChart } from '@/components/TvlChart';
 
 type Filter = 'all' | WallState;
 const FILTERS: Array<[Filter, string]> = [
@@ -68,6 +69,7 @@ export function WallView() {
       )}
 
       <StatsStrip stats={data?.stats ?? null} network={shown} error={error} />
+      {data?.series && data.series.length > 0 && !error && <TvlChart series={data.series} />}
 
       {error ? (
         <div className="wall-empty" style={{ marginTop: 18 }} role="alert">

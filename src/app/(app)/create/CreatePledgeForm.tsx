@@ -19,6 +19,7 @@ import { useNow } from '@/lib/useNow';
 import { defaultVisibility, VISIBILITY_COPY, HABIT_MAX, type Visibility } from '@/lib/wall';
 import { listOnWall } from '@/lib/wallActions';
 import { newListSecret, newListNonce, listSecretHash, listPledgeId } from '@/lib/listSecret';
+import { suggestionsFor } from '@/lib/beneficiaries';
 
 type Step = 'details' | 'review' | 'done';
 const MIN_DEADLINE_BLOCKS = 12;
@@ -52,6 +53,7 @@ export function CreatePledgeForm() {
   const [friendKey, setFriendKey] = useState('');
   const [beneName, setBeneName] = useState('');
   const [beneficiary, setBeneficiary] = useState('');
+  const [proof, setProof] = useState('');
   const [manualStaker, setManualStaker] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [draft, setDraft] = useState<StoredPledge | null>(null);
@@ -174,10 +176,12 @@ export function CreatePledgeForm() {
           stakerPubkey: stakerHex,
           verifierPubkey: groupKeys[0].pubkey,
           verifierKind: 'friend',
+          verifierName: groupKeys.map((v) => v.name).filter(Boolean).join(', ') || undefined,
           version: 2,
           verifierRefund: true,
           verifiers: groupKeys,
           threshold: groupM,
+          proof: proof.trim() || undefined,
           contractAddress: contract.address,
           network,
           createdAt: now,
@@ -214,6 +218,7 @@ export function CreatePledgeForm() {
         verifierRefund: true,
         verifierKind: verifierMode,
         verifierName: verifierMode === 'friend' ? friendName.trim() || undefined : undefined,
+        proof: proof.trim() || undefined,
         contractAddress: contract.address,
         network,
         createdAt: now,
@@ -418,6 +423,35 @@ export function CreatePledgeForm() {
                   </div>
                 )}
               </fieldset>
+              {suggestionsFor(network).length > 0 && (
+                <div className="field" data-testid="suggested-beneficiaries">
+                  <p className="field-label" style={{ marginBottom: 8 }}>Suggested beneficiaries</p>
+                  <div className="suggest-row">
+                    {suggestionsFor(network).map((s) => (
+                      <button
+                        key={s.address}
+                        type="button"
+                        className={`suggest-chip${beneficiary.trim().toLowerCase() === s.address ? ' is-on' : ''}`}
+                        onClick={() => {
+                          setBeneficiary(s.address);
+                          setBeneName(s.name);
+                        }}
+                      >
+                        {s.name}
+                      </button>
+                    ))}
+                  </div>
+                  {suggestionsFor(network).map((s) => (
+                    <p key={s.address} className="footnote" style={{ marginTop: 6 }}>
+                      {s.blurb} Address from{' '}
+                      <a href={s.sourceUrl} target="_blank" rel="noreferrer">
+                        {s.sourceLabel}
+                      </a>
+                      , checked {s.checkedOn}. You can still paste any other {network === 'mainnet' ? 'bitcoincash:' : 'bchtest:'} address.
+                    </p>
+                  ))}
+                </div>
+              )}
               <div className="field-row">
                 <div className="field">
                   <label htmlFor="bene-name">Beneficiary name <span style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>(optional)</span></label>
@@ -434,6 +468,11 @@ export function CreatePledgeForm() {
                     <p className="hint">A {network} address ({network === 'mainnet' ? 'bitcoincash:' : 'bchtest:'}…). Paid in full if you break it or time runs out. Can’t be changed later.</p>
                   )}
                 </div>
+              </div>
+              <div className="field">
+                <label htmlFor="proof">Proof the verifier can check <span style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>(optional)</span></label>
+                <input id="proof" value={proof} onChange={(e) => setProof(e.target.value)} placeholder="https://… or a short note" data-testid="proof-input" />
+                <p className="hint">A public link or short note. The verifier checks this off-chain; it is not enforced by the contract. Shown on the public page if you list the pledge.</p>
               </div>
               {!wallet.stakerPubkeyHex && (
                 <div className="field">

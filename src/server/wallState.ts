@@ -26,6 +26,8 @@ export interface DerivedState {
   sealsCollected: number | null;
   endedAt?: number;
   endTxid?: string;
+  /** ms, block time of the funding tx when known. */
+  lockedAt?: number;
 }
 
 export function contractForTerms(t: PledgeTerms, provider: NetworkProvider) {
@@ -93,9 +95,11 @@ export async function deriveState(terms: PledgeTerms, chain: ChainReader, provid
   const contract = contractForTerms(terms, provider);
   const address = lc(contract.address);
   const [utxos, history] = await Promise.all([chain.utxos(terms.network, contract.address), chain.history(terms.network, contract.address)]);
+  const fund = history.find((tx) => tx.outputs.some((o) => lc(o.address) === address));
+  const lockedAt = fund?.timestamp ? fund.timestamp * 1000 : undefined;
   if (utxos.length > 0) {
     const sum = utxos.reduce((a, u) => a + u.satoshis, 0n);
-    return { state: 'active', stakeSats: sum.toString(), sealsCollected: null };
+    return { state: 'active', stakeSats: sum.toString(), sealsCollected: null, ...(lockedAt ? { lockedAt } : {}) };
   }
   const spend = history.find((tx) => tx.inputs.some((i) => lc(i.address) === address));
   if (!spend) return null;
@@ -123,5 +127,6 @@ export async function deriveState(terms: PledgeTerms, chain: ChainReader, provid
     ...(paidHow ? { paidHow } : {}),
     endedAt: spend.blockHeight && spend.timestamp ? spend.timestamp * 1000 : now,
     endTxid: spend.hash,
+    ...(lockedAt ? { lockedAt } : {}),
   };
 }

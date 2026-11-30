@@ -23,13 +23,19 @@ import { restUpstream } from '@/lib/providers';
 import { addressNetwork } from '@/lib/network';
 import {
   cleanHabit,
+  cleanDisplayName,
+  cleanProof,
   shortAddress,
   statsOf,
   MAX_ACTIVE_PER_STAKER,
   HABIT_MAX,
+  NAME_MAX,
+  PROOF_MAX,
   type WallCard,
   type WallResponse,
 } from '@/lib/wall';
+import { seriesFromCards } from '@/lib/tvlSeries';
+import type { ListingRow } from './wallStore';
 import { parseTerms, VerifierError, loadVerifierKey, verifierPubkeyHex, type PledgeTerms } from './verifier';
 import { DuplicateListingError, MemoryWallStore, TursoWallStore, type WallStore } from './wallStore';
 import { contractForTerms, deriveState, type ChainReader, type DerivedState } from './wallState';
@@ -61,6 +67,13 @@ export function wallStore(): WallStore {
   return storeSingleton;
 }
 
+/** Wall store, after additive schema updates (no-op when already applied or in memory). */
+export async function readyWallStore(): Promise<WallStore> {
+  const s = wallStore();
+  if (s.ensureSchema) await s.ensureSchema();
+  return s;
+}
+
 export function hashIp(ip: string): string {
   return createHash('sha256').update(`vouch-wall:${process.env.WALL_IP_SALT ?? 'v1'}:${ip}`).digest('hex').slice(0, 32);
 }
@@ -83,6 +96,10 @@ export interface ListInput {
   listNonce: unknown;
   /** The habit exactly as committed in the pledge id. */
   habit: unknown;
+  /** Optional display name for the verifier (staker-supplied). */
+  verifierName?: unknown;
+  /** Optional off-chain proof note or https link. */
+  proof?: unknown;
   ip: string;
 }
 
@@ -111,6 +128,15 @@ export async function listPledge(input: ListInput, deps: ListDeps): Promise<{ pl
 
   const habit = cleanHabit(input.habit);
   if (!habit) throw new VerifierError(`Write the habit in 1 to ${HABIT_MAX} characters.`);
+  const verifierName = input.verifierName == null || input.verifierName === '' ? null : cleanDisplayName(input.verifierName);
+  if (input.verifierName && typeof input.verifierName === 'string' && input.verifierName.trim() && !verifierName) {
+    throw new VerifierError(`The verifier name must be 1 to ${NAME_MAX} characters.`);
+  }
+  let proof: string | null = null;
+  if (input.proof != null && input.proof !== '') {
+    proof = cleanProof(input.proof);
+    if (!proof) throw new VerifierError(`The proof must be a short note or an https link, up to ${PROOF_MAX} characters.`);
+  }
 
   // Same term rules as the verifier API (network, beneficiary on that network, deadline, quorum shape).
   const quorum = raw.version === 2;
@@ -164,6 +190,8 @@ export async function listPledge(input: ListInput, deps: ListDeps): Promise<{ pl
       stateJson: state ? JSON.stringify(state) : null,
       checkedAt: state ? now : null,
       listSecretHash: listSecretHash(input.listSecret as string),
+      verifierName,
+      proof,
     });
   } catch (e) {
     if (e instanceof DuplicateListingError) throw new VerifierError('This pledge is already on the wall.', 409);
@@ -247,32 +275,169 @@ export async function readWall(network: BchNetwork, deps: ReadDeps): Promise<Wal
   rows.forEach((row, i) => {
     const d = derived[i];
     if (!d) return; // never seen on chain: not shown, not counted
-    const t = JSON.parse(row.termsJson) as PledgeTerms;
-    const v2 = row.version === 2;
-    cards.push({
-      pledgeId: row.pledgeId,
-      network,
-      version: row.version,
-      habit: row.habit,
-      stakerShort: shortAddress(stakerP2pkhAddress(hexToBin(t.stakerPubkey), network)),
-      stakeSats: d.stakeSats,
-      state: d.state,
-      ...(d.paidHow ? { paidHow: d.paidHow } : {}),
-      ...(v2 ? { threshold: t.threshold } : {}),
-      verifierCount: v2 ? t.verifierPubkeys!.length : 1,
-      sealsCollected: d.sealsCollected,
-      ...(!v2 ? { verifierType: demo && t.verifierPubkey.toLowerCase() === demo ? ('demo' as const) : ('friend' as const) } : {}),
-      deadline: t.deadline,
-      ...(d.state === 'active' && tip ? { deadlineAt: now + (t.deadline - tip) * 600_000 } : {}),
-      ...(d.endedAt ? { endedAt: d.endedAt } : {}),
-      ...(d.endTxid ? { endTxid: d.endTxid } : {}),
-      contractAddress: row.contractAddress,
-      legacy: row.legacy,
-    });
+    cards.push(cardFrom(row, d, demo, now, tip));
   });
-  const value: WallResponse = { network, cards, stats: statsOf(cards), generatedAt: now, registry: deps.store.kind === 'turso' ? 'turso' : 'legacy-only' };
+  const series = seriesFromCards(
+    cards.map((c) => ({
+      stakeSats: c.stakeSats,
+      state: c.state,
+      lockedAt: c.lockedAt,
+      listedAt: c.listedAt,
+      endedAt: c.endedAt,
+    })),
+    now,
+  );
+  const value: WallResponse = {
+    network,
+    cards,
+    stats: statsOf(cards),
+    generatedAt: now,
+    registry: deps.store.kind === 'turso' ? 'turso' : 'legacy-only',
+    ...(series.length ? { series } : {}),
+  };
   cache.set(network, { at: now, value });
   return value;
+}
+
+function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: number, tip: number | null): WallCard {
+  const t = JSON.parse(row.termsJson) as PledgeTerms;
+  const v2 = row.version === 2;
+  const isDemo = !v2 && !!demo && t.verifierPubkey.toLowerCase() === demo;
+  const lockedAt = d.lockedAt ?? row.lockedAt ?? undefined;
+  return {
+    pledgeId: row.pledgeId,
+    network: row.network,
+    version: row.version,
+    habit: row.habit,
+    stakerShort: shortAddress(stakerP2pkhAddress(hexToBin(t.stakerPubkey), row.network)),
+    stakeSats: d.stakeSats,
+    state: d.state,
+    ...(d.paidHow ? { paidHow: d.paidHow } : {}),
+    ...(v2 ? { threshold: t.threshold } : {}),
+    verifierCount: v2 ? t.verifierPubkeys!.length : 1,
+    sealsCollected: d.sealsCollected,
+    ...(!v2 ? { verifierType: isDemo ? ('demo' as const) : ('friend' as const) } : {}),
+    ...(!isDemo && row.verifierName ? { verifierName: row.verifierName } : {}),
+    ...(row.proof ? { proof: row.proof } : {}),
+    ...(lockedAt ? { lockedAt } : {}),
+    listedAt: row.createdAt,
+    deadline: t.deadline,
+    ...(d.state === 'active' && tip ? { deadlineAt: now + (t.deadline - tip) * 600_000 } : {}),
+    ...(d.endedAt ? { endedAt: d.endedAt } : {}),
+    ...(d.endTxid ? { endTxid: d.endTxid } : {}),
+    contractAddress: row.contractAddress,
+    legacy: row.legacy,
+  };
+}
+
+/** One listed pledge, with chain-derived state. Hidden or unknown ids return null. */
+export async function readPledge(pledgeId: string, deps: ReadDeps): Promise<WallCard | null> {
+  const now = deps.now ?? Date.now();
+  const id = pledgeId.toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(id)) return null;
+  const row = await deps.store.get(id);
+  if (!row) return null;
+  const provider = (deps.provider ?? getProvider)(row.network);
+  const demo = deps.demoPubkey === undefined ? defaultDemoPubkey() : deps.demoPubkey;
+  let d: DerivedState | null = null;
+  const known = row.stateJson ? (JSON.parse(row.stateJson) as DerivedState) : null;
+  const final = known && known.state !== 'active';
+  const fresh = row.checkedAt !== null && now - row.checkedAt < STATE_TTL_MS;
+  if (known && (final || fresh)) d = known;
+  else {
+    try {
+      d = await deriveState(JSON.parse(row.termsJson) as PledgeTerms, deps.chain, provider, now);
+      if (d) await deps.store.saveState(row.pledgeId, d.state, JSON.stringify(d), now).catch(() => {});
+    } catch {
+      d = known;
+    }
+  }
+  if (!d) return null;
+  let tip: number | null = null;
+  if (d.state === 'active') tip = await deps.chain.height(row.network).catch(() => null);
+  return cardFrom(row, d, demo, now, tip);
+}
+
+export interface UpdateListingInput {
+  pledgeId: unknown;
+  listSecret: unknown;
+  listNonce: unknown;
+  /** undefined = leave unchanged; '' = clear; otherwise tidy and store. */
+  verifierName?: unknown;
+  proof?: unknown;
+  ip: string;
+}
+
+/** Staker-only update of display fields, proven by listSecret (same proof as listing). */
+export async function updateListing(input: UpdateListingInput, deps: ListDeps): Promise<{ pledgeId: string; verifierName: string | null; proof: string | null }> {
+  const now = deps.now ?? Date.now();
+  if (deps.store.kind === 'legacy-only') throw new VerifierError('Listing on the wall isn’t switched on for this deployment yet.', 503);
+  const id = str(input.pledgeId).toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(id)) throw new VerifierError('Bad pledge id');
+  const ipHash = hashIp(input.ip);
+  await deps.store.recordAttempt(ipHash, null, now);
+  if ((await deps.store.countAttempts(now - 3_600_000, { ipHash })) >= LIST_LIMITS.perIpPerHour) {
+    throw new VerifierError('Too many updates from here in the last hour. Try again later.', 429);
+  }
+  const row = await deps.store.get(id);
+  if (!row) throw new VerifierError('This pledge is not on the wall.', 404);
+  if (!row.listSecretHash) throw new VerifierError('This listing can’t be edited (it was added before listing keys existed).', 403);
+  if (!secretMatchesPledge(input.listSecret, input.listNonce, row.habit, row.pledgeId)) {
+    throw new VerifierError('This pledge can only be edited from the browser that created it.', 403);
+  }
+  // Also match the stored hash, so a secret that somehow rebuilt the id another way still fails.
+  if (listSecretHash(input.listSecret as string) !== row.listSecretHash) {
+    throw new VerifierError('This pledge can only be edited from the browser that created it.', 403);
+  }
+  let verifierName = row.verifierName ?? null;
+  if (input.verifierName !== undefined) {
+    if (input.verifierName === '' || input.verifierName == null) verifierName = null;
+    else {
+      verifierName = cleanDisplayName(input.verifierName);
+      if (!verifierName) throw new VerifierError(`The verifier name must be 1 to ${NAME_MAX} characters.`);
+    }
+  }
+  let proof = row.proof ?? null;
+  if (input.proof !== undefined) {
+    if (input.proof === '' || input.proof == null) proof = null;
+    else {
+      proof = cleanProof(input.proof);
+      if (!proof) throw new VerifierError(`The proof must be a short note or an https link, up to ${PROOF_MAX} characters.`);
+    }
+  }
+  await deps.store.updateDisplay(id, { verifierName, proof });
+  cache.delete(row.network);
+  return { pledgeId: id, verifierName, proof };
+}
+
+/** Listed pledges on a network where `verifierPubkey` is a verifier. */
+export async function readForVerifier(network: BchNetwork, verifierPubkey: string, deps: ReadDeps): Promise<WallCard[]> {
+  const now = deps.now ?? Date.now();
+  const key = verifierPubkey.toLowerCase();
+  if (!/^0[23][0-9a-f]{64}$/.test(key)) throw new VerifierError('Bad pubkey');
+  const rows = await deps.store.listByVerifier(network, key);
+  const provider = (deps.provider ?? getProvider)(network);
+  const demo = deps.demoPubkey === undefined ? defaultDemoPubkey() : deps.demoPubkey;
+  const cards: WallCard[] = [];
+  for (const row of rows) {
+    const known = row.stateJson ? (JSON.parse(row.stateJson) as DerivedState) : null;
+    const final = known && known.state !== 'active';
+    const fresh = row.checkedAt !== null && now - row.checkedAt < STATE_TTL_MS;
+    let d = known && (final || fresh) ? known : null;
+    if (!d) {
+      try {
+        d = await deriveState(JSON.parse(row.termsJson) as PledgeTerms, deps.chain, provider, now);
+        if (d) await deps.store.saveState(row.pledgeId, d.state, JSON.stringify(d), now).catch(() => {});
+      } catch {
+        d = known;
+      }
+    }
+    if (!d) continue;
+    let tip: number | null = null;
+    if (d.state === 'active') tip = await deps.chain.height(network).catch(() => null);
+    cards.push(cardFrom(row, d, demo, now, tip));
+  }
+  return cards;
 }
 
 function defaultDemoPubkey(): string | null {

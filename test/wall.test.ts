@@ -12,8 +12,8 @@ import { quorumTerms } from '@/lib/quorumActions';
 import type { StoredPledge } from '@/lib/pledges';
 import { buildQuorumKeep, buildQuorumBreakByVerifier, quorumSigsFromTx, QUORUM_FEE } from '@/lib/quorum';
 import { quorumContract, requestSpends, encodeQuorumRequest, quorumVerifyLink, decodeAnyVerifyRequest, type QuorumTerms, type QuorumVerifyRequest } from '@/lib/quorumShare';
-import { cleanHabit, statsOf, shortAddress, HABIT_MAX, defaultVisibility, VISIBILITY_COPY } from '@/lib/wall';
-import { listPledge, readWall, LIST_LIMITS, _test } from '@/server/wall';
+import { cleanHabit, cleanDisplayName, cleanProof, statsOf, shortAddress, HABIT_MAX, defaultVisibility, VISIBILITY_COPY } from '@/lib/wall';
+import { listPledge, readWall, readPledge, updateListing, readForVerifier, LIST_LIMITS, _test } from '@/server/wall';
 import { MemoryWallStore, type ListingRow } from '@/server/wallStore';
 import { deriveState, type ChainReader } from '@/server/wallState';
 import { VerifierError, type PledgeTerms } from '@/server/verifier';
@@ -131,7 +131,7 @@ function v2Pledge() {
   return { r, stored, listSecret, listNonce, contract: c, utxo, body: { pledge: wallTerms(stored), listSecret, listNonce, habit }, url: quorumVerifyLink('https://vouch.example', r) };
 }
 
-type Body = { pledge: unknown; listSecret: unknown; listNonce: unknown; habit: unknown };
+type Body = { pledge: unknown; listSecret: unknown; listNonce: unknown; habit: unknown; verifierName?: unknown; proof?: unknown };
 const list = (body: Body, ip = '1.2.3.4') => listPledge({ ...body, ip }, deps());
 const withTerms = (body: Body, patch: Record<string, unknown>) => ({ ...body, pledge: { ...(body.pledge as object), ...patch } });
 const err = async (p: Promise<unknown>) => {
@@ -515,5 +515,74 @@ describe('wall + stats', () => {
     expect(defaultVisibility('mainnet')).toBe('unlisted');
     expect(VISIBILITY_COPY.unlisted.help).toBe('Hidden from the wall. The coins, amount and payout are still visible on-chain to anyone with the address.');
     expect(JSON.stringify(VISIBILITY_COPY).toLowerCase()).not.toContain('private');
+  });
+});
+
+describe('display names, proof, public page, my vouches', () => {
+  it('tidies names and accepts an https proof; refuses javascript: and http:', () => {
+    expect(cleanDisplayName('  Miguel (StrungSafe)  ')).toBe('Miguel (StrungSafe)');
+    expect(cleanDisplayName('x'.repeat(81))).toBeNull();
+    expect(cleanProof('https://youtu.be/abc')).toBe('https://youtu.be/abc');
+    expect(cleanProof('Posted the episode on the feed')).toBe('Posted the episode on the feed');
+    expect(cleanProof('http://example.com')).toBeNull();
+    expect(cleanProof('javascript:alert(1)')).toBeNull();
+  });
+
+  it('stores verifier name and proof on list, and they appear on the card and public read', async () => {
+    const p = v1Pledge();
+    await list({ ...p.body, verifierName: 'Miguel (StrungSafe)', proof: 'https://example.com/xmas' });
+    expect(store.rows[0].verifierName).toBe('Miguel (StrungSafe)');
+    expect(store.rows[0].proof).toBe('https://example.com/xmas');
+    expect(JSON.stringify(store.rows[0])).not.toContain(p.listSecret);
+    const wall = await readWall('chipnet', { ...deps(), fresh: true, now: 10_000_000 });
+    expect(wall.cards[0].verifierName).toBe('Miguel (StrungSafe)');
+    expect(wall.cards[0].proof).toBe('https://example.com/xmas');
+    const card = await readPledge(p.stored.id, { ...deps(), now: 10_000_000 });
+    expect(card?.pledgeId).toBe(p.stored.id);
+    expect(card?.verifierName).toBe('Miguel (StrungSafe)');
+    expect(card?.proof).toBe('https://example.com/xmas');
+    expect(await readPledge('ff'.repeat(16), deps())).toBeNull();
+  });
+
+  it('the creating browser can update the name and proof; a verify-link holder cannot', async () => {
+    const p = v1Pledge();
+    await list(p.body);
+    const ok = await updateListing(
+      { pledgeId: p.stored.id, listSecret: p.listSecret, listNonce: p.listNonce, verifierName: 'Miguel (StrungSafe)', proof: 'https://example.com/xmas', ip: '1.2.3.4' },
+      deps(),
+    );
+    expect(ok).toEqual({ pledgeId: p.stored.id, verifierName: 'Miguel (StrungSafe)', proof: 'https://example.com/xmas' });
+    expect(store.rows[0].verifierName).toBe('Miguel (StrungSafe)');
+    const refused = await err(
+      updateListing({ pledgeId: p.stored.id, listSecret: 'ab'.repeat(32), listNonce: p.listNonce, verifierName: 'Fake', ip: '1.2.3.4' }, deps()),
+    );
+    expect(refused.status).toBe(403);
+    expect(store.rows[0].verifierName).toBe('Miguel (StrungSafe)');
+    const cleared = await updateListing(
+      { pledgeId: p.stored.id, listSecret: p.listSecret, listNonce: p.listNonce, verifierName: '', proof: '', ip: '1.2.3.4' },
+      deps(),
+    );
+    expect(cleared.verifierName).toBeNull();
+    expect(cleared.proof).toBeNull();
+  });
+
+  it('lists pledges for a verifier key (v1 and v2), and not for a stranger', async () => {
+    const a = v1Pledge();
+    await list(a.body);
+    const b = v2Pledge();
+    await list(b.body);
+    const mine = await readForVerifier('chipnet', verifier.hex, { ...deps(), now: 10_000_000 });
+    expect(mine.map((c) => c.pledgeId).sort()).toEqual([a.stored.id].sort());
+    const group = await readForVerifier('chipnet', vs[1].hex, { ...deps(), now: 10_000_000 });
+    expect(group.map((c) => c.pledgeId)).toEqual([b.stored.id]);
+    const none = await readForVerifier('chipnet', staker.hex, { ...deps(), now: 10_000_000 });
+    expect(none).toEqual([]);
+  });
+
+  it('hides a hidden listing from the public page', async () => {
+    const p = v1Pledge();
+    await list(p.body);
+    store.rows[0].hidden = true;
+    expect(await readPledge(p.stored.id, deps())).toBeNull();
   });
 });

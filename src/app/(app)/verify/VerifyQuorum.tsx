@@ -16,6 +16,7 @@ import { findWalletIndex } from '@/lib/walletActions';
 import { checkRequestSigs, quorumContract, quorumVerifyLink, slotLabels, encodeQuorumRequest, type QuorumVerifyRequest } from '@/lib/quorumShare';
 import { quorumPowerCopy, quorumLabel, quorumSignVerb } from '@/lib/quorum';
 import { signQuorumSlot, demoQuorumSig, broadcastQuorumKeep, broadcastQuorumBreak } from '@/lib/quorumActions';
+import { rememberVouch } from '@/lib/vouches';
 
 type Done = { txid: string; kind: 'kept' | 'broken' };
 
@@ -34,6 +35,21 @@ export function VerifyQuorum({ initial }: { initial: QuorumVerifyRequest }) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    rememberVouch({
+      id: p.id,
+      promise: p.promise,
+      stakeSats: p.stakeSats,
+      deadline: p.deadline,
+      deadlineAt: p.deadlineAt,
+      contractAddress: p.contractAddress,
+      network: p.network,
+      stakerPubkey: p.stakerPubkey,
+      verifierPubkey: p.verifiers[0].pubkey,
+      verifierPubkeys: p.verifiers.map((v) => v.pubkey),
+      threshold: p.threshold,
+      version: 2,
+      savedAt: Date.now(),
+    });
     const c = quorumContract(p);
     Promise.all([c.provider.getBlockHeight(), c.getUtxos()])
       .then(([height, utxos]) => setChain({ height, locked: utxos.some((u) => u.txid === r.utxo.txid && u.vout === r.utxo.vout), at: Date.now() }))

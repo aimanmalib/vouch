@@ -1,6 +1,6 @@
 import type { WallCard as Card } from '@/lib/wall';
 import { formatBch, formatDateTime } from '@/lib/format';
-import { explorerAddr, networkLabel } from '@/lib/network';
+import { networkLabel } from '@/lib/network';
 import { BrandMark } from '@/components/Logo';
 
 const TAG = { active: 'In progress', kept: 'Refunded', paid: 'Paid to the beneficiary' } as const;
@@ -32,9 +32,16 @@ export function WallCardView({ c }: { c: Card }) {
           ? `${seals} of ${n} collected`
           : `${m} of ${n}`
       : null;
-  const verifierText = c.verifierType === 'demo' ? 'Vouch demo' : 'A friend';
+  const verifierText =
+    c.verifierType === 'demo'
+      ? 'Vouch demo'
+      : c.verifierName
+        ? c.verifierName
+        : c.version === 2
+          ? `${m} of ${n} verifiers`
+          : 'A friend';
   return (
-    <a className="wall-card" data-state={c.state} href={explorerAddr(c.network, c.contractAddress)} target="_blank" rel="noreferrer" data-testid="wall-card">
+    <a className="wall-card" data-state={c.state} href={`/wall/${c.pledgeId}`} data-testid="wall-card">
       <div className="ticket-stub">
         <BrandMark />
         <span className="stub-label">Vouch</span>

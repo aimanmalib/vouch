@@ -10,6 +10,8 @@ export interface StoredPledge {
   verifierKind?: 'demo' | 'friend';
   verifierName?: string; // display only
   beneficiaryName?: string; // display only
+  /** Optional off-chain proof (note or https link) the verifier can check. Display only. */
+  proof?: string;
   deadlineAt?: number; // ms, the wall-clock time the user picked (deadline height is derived from it)
   contractAddress: string;
   network: 'chipnet' | 'mainnet';
@@ -187,6 +189,7 @@ export function normalizePledge(v: unknown): StoredPledge | null {
   if (verifierKind) out.verifierKind = verifierKind;
   if (str(v.verifierName)) out.verifierName = v.verifierName as string;
   if (str(v.beneficiaryName)) out.beneficiaryName = v.beneficiaryName as string;
+  if (str(v.proof)) out.proof = v.proof as string;
   const deadlineAt = finite(v.deadlineAt);
   if (deadlineAt && deadlineAt > 0) out.deadlineAt = deadlineAt;
   const lastTxid = lowerHex(v.lastTxid, HEX_TXID);

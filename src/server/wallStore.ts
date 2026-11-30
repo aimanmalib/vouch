@@ -5,7 +5,8 @@
 // Schema (vouch-wall database):
 //   listings(pledge_id TEXT PRIMARY KEY, contract_address TEXT UNIQUE, network, version, habit
 //            (1..140 chars), staker_pubkey, terms_json, created_at, legacy, hidden, state,
-//            state_json, checked_at, list_secret_hash)  -- sha256(listSecret); never the secret
+//            state_json, checked_at, list_secret_hash,  -- sha256(listSecret); never the secret
+//            verifier_name, proof, locked_at)           -- additive; null on older rows
 //   list_attempts(id, ip_hash, staker_pubkey, at)        -- rate limiting for POST /api/wall
 // To pull a listing without a redeploy:  UPDATE listings SET hidden = 1 WHERE pledge_id = '<hex>';
 import type { BchNetwork } from '@/lib/providers';
@@ -29,6 +30,12 @@ export interface ListingRow {
   checkedAt: number | null;
   /** sha256(listSecret) hex; null for the legacy seeds. */
   listSecretHash?: string | null;
+  /** Display name the staker gave for the verifier. Null on older rows. */
+  verifierName?: string | null;
+  /** Optional off-chain proof note or https link. Null on older rows. */
+  proof?: string | null;
+  /** ms, funding tx time when known. Null on older rows until next state read. */
+  lockedAt?: number | null;
 }
 
 export class DuplicateListingError extends Error {}
@@ -43,6 +50,14 @@ export interface WallStore {
   countActiveForStaker(stakerPubkey: string): Promise<number>;
   recordAttempt(ipHash: string, stakerPubkey: string | null, at: number): Promise<void>;
   countAttempts(since: number, by: { ipHash?: string; stakerPubkey?: string }): Promise<number>;
+  /** One visible listing, or null. */
+  get(pledgeId: string): Promise<ListingRow | null>;
+  /** Add or replace the staker-supplied display fields. */
+  updateDisplay(pledgeId: string, fields: { verifierName: string | null; proof: string | null }): Promise<void>;
+  /** Listed pledges on a network where this key is a verifier (v1 pubkey or a v2 slot). */
+  listByVerifier(network: BchNetwork, verifierPubkey: string): Promise<ListingRow[]>;
+  /** Additive schema changes. Safe to call often; no-op on memory stores and when columns exist. */
+  ensureSchema?(): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -102,18 +117,54 @@ export class TursoWallStore implements WallStore {
       state: s('state') as WallState | null,
       stateJson: s('state_json'),
       checkedAt: n('checked_at'),
+      listSecretHash: s('list_secret_hash'),
+      verifierName: s('verifier_name'),
+      proof: s('proof'),
+      lockedAt: n('locked_at'),
     };
   }
 
+  async ensureSchema() {
+    for (const sql of [
+      'ALTER TABLE listings ADD COLUMN verifier_name TEXT',
+      'ALTER TABLE listings ADD COLUMN proof TEXT',
+      'ALTER TABLE listings ADD COLUMN locked_at INTEGER',
+    ]) {
+      try {
+        await this.#exec(sql);
+      } catch (e) {
+        if (!/duplicate column|already exists/i.test(e instanceof Error ? e.message : String(e))) throw e;
+      }
+    }
+  }
   async list(network: BchNetwork) {
     const r = await this.#exec('SELECT * FROM listings WHERE network = ? AND hidden = 0 ORDER BY created_at DESC LIMIT 200', [network]);
     return r.rows.map((cells) => TursoWallStore.#row(r.cols, cells));
   }
+  async get(pledgeId: string) {
+    const r = await this.#exec('SELECT * FROM listings WHERE pledge_id = ? AND hidden = 0 LIMIT 1', [pledgeId.toLowerCase()]);
+    return r.rows[0] ? TursoWallStore.#row(r.cols, r.rows[0]) : null;
+  }
   async insert(x: ListingRow) {
     await this.#exec(
-      'INSERT INTO listings (pledge_id, contract_address, network, version, habit, staker_pubkey, terms_json, created_at, legacy, hidden, state, state_json, checked_at, list_secret_hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [x.pledgeId, x.contractAddress, x.network, x.version, x.habit, x.stakerPubkey, x.termsJson, x.createdAt, x.legacy ? 1 : 0, x.hidden ? 1 : 0, x.state, x.stateJson, x.checkedAt, x.listSecretHash ?? null],
+      'INSERT INTO listings (pledge_id, contract_address, network, version, habit, staker_pubkey, terms_json, created_at, legacy, hidden, state, state_json, checked_at, list_secret_hash, verifier_name, proof, locked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [x.pledgeId, x.contractAddress, x.network, x.version, x.habit, x.stakerPubkey, x.termsJson, x.createdAt, x.legacy ? 1 : 0, x.hidden ? 1 : 0, x.state, x.stateJson, x.checkedAt, x.listSecretHash ?? null, x.verifierName ?? null, x.proof ?? null, x.lockedAt ?? null],
     );
+  }
+  async updateDisplay(pledgeId: string, fields: { verifierName: string | null; proof: string | null }) {
+    const r = await this.#exec('UPDATE listings SET verifier_name = ?, proof = ? WHERE pledge_id = ? AND hidden = 0', [fields.verifierName, fields.proof, pledgeId.toLowerCase()]);
+    if (!r.affected) throw new Error('listing not found');
+  }
+  async listByVerifier(network: BchNetwork, verifierPubkey: string) {
+    const key = verifierPubkey.toLowerCase();
+    const r = await this.#exec(
+      `SELECT * FROM listings WHERE network = ? AND hidden = 0 AND (
+        lower(ifnull(json_extract(terms_json, '$.verifierPubkey'), '')) = ?
+        OR exists (select 1 from json_each(json_extract(terms_json, '$.verifierPubkeys')) where lower(value) = ?)
+      ) ORDER BY created_at DESC LIMIT 200`,
+      [network, key, key],
+    );
+    return r.rows.map((cells) => TursoWallStore.#row(r.cols, cells));
   }
   async saveState(pledgeId: string, state: WallState, stateJson: string, checkedAt: number) {
     await this.#exec('UPDATE listings SET state = ?, state_json = ?, checked_at = ? WHERE pledge_id = ?', [state, stateJson, checkedAt, pledgeId]);
@@ -146,9 +197,32 @@ export class MemoryWallStore implements WallStore {
   async list(network: BchNetwork) {
     return this.rows.filter((r) => r.network === network && !r.hidden).sort((a, b) => b.createdAt - a.createdAt);
   }
+  async get(pledgeId: string) {
+    const id = pledgeId.toLowerCase();
+    return this.rows.find((r) => r.pledgeId === id && !r.hidden) ?? null;
+  }
   async insert(row: ListingRow) {
     if (this.rows.some((r) => r.pledgeId === row.pledgeId || r.contractAddress === row.contractAddress)) throw new DuplicateListingError('UNIQUE constraint failed');
     this.rows.push({ ...row });
+  }
+  async updateDisplay(pledgeId: string, fields: { verifierName: string | null; proof: string | null }) {
+    const r = this.rows.find((x) => x.pledgeId === pledgeId.toLowerCase() && !x.hidden);
+    if (!r) throw new Error('listing not found');
+    r.verifierName = fields.verifierName;
+    r.proof = fields.proof;
+  }
+  async listByVerifier(network: BchNetwork, verifierPubkey: string) {
+    const key = verifierPubkey.toLowerCase();
+    return this.rows.filter((r) => {
+      if (r.network !== network || r.hidden) return false;
+      try {
+        const t = JSON.parse(r.termsJson) as { verifierPubkey?: string; verifierPubkeys?: string[] };
+        if (typeof t.verifierPubkey === 'string' && t.verifierPubkey.toLowerCase() === key) return true;
+        return Array.isArray(t.verifierPubkeys) && t.verifierPubkeys.some((k) => String(k).toLowerCase() === key);
+      } catch {
+        return false;
+      }
+    }).sort((a, b) => b.createdAt - a.createdAt);
   }
   async saveState(pledgeId: string, state: WallState, stateJson: string, checkedAt: number) {
     const r = this.rows.find((x) => x.pledgeId === pledgeId);

@@ -15,6 +15,7 @@ import { useDemoVerifier } from '@/lib/useDemoVerifier';
 import { useNetwork } from '@/lib/useNetwork';
 import { networkLabel, storeNetwork } from '@/lib/network';
 import { pledgeContract, findWalletIndex, approveKeepAsVerifier } from '@/lib/walletActions';
+import { rememberVouch } from '@/lib/vouches';
 
 // Link data lives in the URL fragment, which browsers never send to the server. A `?pledge=` form
 // is accepted too (moved into the fragment on load), but the app only ever generates # links.
@@ -67,6 +68,18 @@ function VerifyV1({ hash, parsed }: { hash: string | null; parsed: { req: Verify
 
   useEffect(() => {
     if (!req) return;
+    rememberVouch({
+      id: req.pledge.id,
+      promise: req.pledge.promise,
+      stakeSats: req.pledge.stakeSats,
+      deadline: req.pledge.deadline,
+      deadlineAt: req.pledge.deadlineAt,
+      contractAddress: req.pledge.contractAddress,
+      network: req.pledge.network,
+      stakerPubkey: req.pledge.stakerPubkey,
+      verifierPubkey: req.pledge.verifierPubkey,
+      savedAt: Date.now(),
+    });
     const { provider, contract } = pledgeContract(req.pledge);
     Promise.all([provider.getBlockHeight(), contract.getUtxos()])
       .then(([height, utxos]) => setChain({ height, locked: utxos.some((u) => u.txid === req.utxo.txid && u.vout === req.utxo.vout), at: Date.now() }))

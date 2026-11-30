@@ -23,12 +23,58 @@ export function wallTerms(p: StoredPledge) {
     : { ...base, verifierPubkey: p.verifierPubkey };
 }
 
+export async function fetchListedPledge(id: string) {
+  const res = await fetch(`/api/wall?id=${encodeURIComponent(id)}`);
+  const json = (await res.json().catch(() => ({}))) as { card?: import('./wall').WallCard; error?: string };
+  if (res.status === 404) return { ok: false as const, missing: true, error: json.error ?? 'Pledge not found' };
+  if (!res.ok || !json.card) return { ok: false as const, missing: false, error: json.error ?? `HTTP ${res.status}` };
+  return { ok: true as const, card: json.card };
+}
+
+export async function fetchVouchesFor(network: import('./network').BchNetwork, verifierPubkey: string) {
+  const res = await fetch(`/api/wall?network=${network}&verifier=${encodeURIComponent(verifierPubkey)}`);
+  const json = (await res.json().catch(() => ({}))) as { cards?: import('./wall').WallCard[]; error?: string };
+  if (!res.ok) throw new Error(json.error ?? `HTTP ${res.status}`);
+  return json.cards ?? [];
+}
+
+export async function updateListedDisplay(
+  p: StoredPledge,
+  fields: { verifierName?: string; proof?: string },
+): Promise<ListResult & { verifierName?: string | null; proof?: string | null }> {
+  if (!canListHere(p)) return { ok: false, error: LIST_ELSEWHERE_COPY, status: 403 };
+  const res = await fetch('/api/wall', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      pledgeId: p.id,
+      listSecret: p.listSecret,
+      listNonce: p.listNonce,
+      ...fields,
+    }),
+  }).catch(() => null);
+  if (!res) return { ok: false, error: 'Couldn’t reach Vouch. Try again.' };
+  const json = (await res.json().catch(() => ({}))) as { error?: string; verifierName?: string | null; proof?: string | null };
+  if (res.ok) {
+    savePledge({ ...p, ...(fields.verifierName !== undefined ? { verifierName: json.verifierName ?? undefined } : {}), ...(fields.proof !== undefined ? { proof: json.proof ?? undefined } : {}) });
+    return { ok: true, listedAt: p.listedAt ?? Date.now(), verifierName: json.verifierName ?? null, proof: json.proof ?? null };
+  }
+  return { ok: false, error: json.error ?? `HTTP ${res.status}`, status: res.status };
+}
+
 export async function listOnWall(p: StoredPledge): Promise<ListResult> {
   if (!canListHere(p)) return { ok: false, error: LIST_ELSEWHERE_COPY, status: 403 };
   const res = await fetch('/api/wall', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ pledge: wallTerms(p), listSecret: p.listSecret, listNonce: p.listNonce, habit: p.promise }),
+    body: JSON.stringify({
+      pledge: wallTerms(p),
+      listSecret: p.listSecret,
+      listNonce: p.listNonce,
+      habit: p.promise,
+      ...(p.verifierName ? { verifierName: p.verifierName } : {}),
+      ...(p.proof ? { proof: p.proof } : {}),
+    }),
   }).catch(() => null);
   if (!res) return { ok: false, error: 'Couldn’t reach Vouch. Try again.' };
   const json = (await res.json().catch(() => ({}))) as { error?: string };

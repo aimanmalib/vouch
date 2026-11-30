@@ -19,7 +19,7 @@ import { prepareQuorumRequest, progressOf } from '@/lib/quorumActions';
 import { useDemoVerifier } from '@/lib/useDemoVerifier';
 import { QuorumPanel } from './QuorumPanel';
 import { useNow } from '@/lib/useNow';
-import { listOnWall, canListHere, LIST_ELSEWHERE_COPY } from '@/lib/wallActions';
+import { listOnWall, canListHere, LIST_ELSEWHERE_COPY, updateListedDisplay } from '@/lib/wallActions';
 
 type Chain = { kind: 'loading' } | { kind: 'error'; msg: string } | { kind: 'ok'; sats: bigint; height: number; at: number };
 type Phase = 'loading' | 'offline' | 'unfunded' | 'active' | 'expired' | 'closed';
@@ -135,12 +135,25 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
 
   const [wallBusy, setWallBusy] = useState(false);
   const [wallErr, setWallErr] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState(pledge.verifierName ?? '');
+  const [proofDraft, setProofDraft] = useState(pledge.proof ?? '');
+  const [displayMsg, setDisplayMsg] = useState<string | null>(null);
   async function listHere() {
     setWallBusy(true);
     setWallErr(null);
     const res = await listOnWall(pledge);
     setWallBusy(false);
     if (!res.ok) setWallErr(`Not listed: ${res.error}`);
+  }
+
+  async function saveDisplay() {
+    setWallBusy(true);
+    setDisplayMsg(null);
+    setWallErr(null);
+    const res = await updateListedDisplay(pledge, { verifierName: nameDraft.trim(), proof: proofDraft.trim() });
+    setWallBusy(false);
+    if (!res.ok) setWallErr(res.error);
+    else setDisplayMsg('Saved on the public page.');
   }
 
   async function askFriend() {
@@ -580,7 +593,7 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
                 <dt>Wall</dt>
                 <dd data-testid="pledge-wall">
                   {pledge.listedAt ? (
-                    <>Listed · <Link href="/wall">See the wall</Link></>
+                    <>Listed · <Link href={`/wall/${pledge.id}`} data-testid="public-page-link">Public page</Link></>
                   ) : (
                     <>
                       Unlisted
@@ -604,6 +617,25 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
               </div>
             </dl>
             {pledge.lockTxid && <TxLink txid={pledge.lockTxid} network={pledge.network} label="Lock tx" />}
+            {pledge.listedAt && canListHere(pledge) && (
+              <div className="listing-edit" data-testid="listing-edit">
+                <h3 style={{ margin: '16px 0 8px', fontSize: '1rem' }}>Public page details</h3>
+                <div className="field">
+                  <label htmlFor={`verifier-name-${pledge.id}`}>Verifier name</label>
+                  <input id={`verifier-name-${pledge.id}`} value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} placeholder="Miguel (StrungSafe)" data-testid="edit-verifier-name" />
+                  <p className="hint">Shown on the wall and the public page. Labelled as a name you gave, not a verified identity.</p>
+                </div>
+                <div className="field">
+                  <label htmlFor={`proof-${pledge.id}`}>Proof the verifier can check</label>
+                  <input id={`proof-${pledge.id}`} value={proofDraft} onChange={(e) => setProofDraft(e.target.value)} placeholder="https://… or a short note" data-testid="edit-proof" />
+                </div>
+                <button className="btn btn-primary" type="button" disabled={wallBusy} onClick={() => void saveDisplay()} data-testid="save-display">
+                  {wallBusy ? 'Saving…' : 'Save on the public page'}
+                </button>
+                {displayMsg && <p className="ok-text" role="status">{displayMsg}</p>}
+                {wallErr && pledge.listedAt && <p className="field-error" role="alert">{wallErr}</p>}
+              </div>
+            )}
           </div>
         </aside>
       </div>
