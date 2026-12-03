@@ -40,8 +40,8 @@ export async function fetchVouchesFor(network: import('./network').BchNetwork, v
 
 export async function updateListedDisplay(
   p: StoredPledge,
-  fields: { verifierName?: string; proof?: string },
-): Promise<ListResult & { verifierName?: string | null; proof?: string | null }> {
+  fields: { verifierName?: string; proof?: string; showIdentity?: boolean },
+): Promise<ListResult & { verifierName?: string | null; proof?: string | null; showIdentity?: boolean }> {
   if (!canListHere(p)) return { ok: false, error: LIST_ELSEWHERE_COPY, status: 403 };
   const res = await fetch('/api/wall', {
     method: 'PATCH',
@@ -54,10 +54,16 @@ export async function updateListedDisplay(
     }),
   }).catch(() => null);
   if (!res) return { ok: false, error: 'Couldn’t reach Vouch. Try again.' };
-  const json = (await res.json().catch(() => ({}))) as { error?: string; verifierName?: string | null; proof?: string | null };
+  const json = (await res.json().catch(() => ({}))) as { error?: string; verifierName?: string | null; proof?: string | null; showIdentity?: boolean };
   if (res.ok) {
-    savePledge({ ...p, ...(fields.verifierName !== undefined ? { verifierName: json.verifierName ?? undefined } : {}), ...(fields.proof !== undefined ? { proof: json.proof ?? undefined } : {}) });
-    return { ok: true, listedAt: p.listedAt ?? Date.now(), verifierName: json.verifierName ?? null, proof: json.proof ?? null };
+    const showIdentity = fields.showIdentity !== undefined ? (json.showIdentity ?? fields.showIdentity) : undefined;
+    savePledge({
+      ...p,
+      ...(fields.verifierName !== undefined ? { verifierName: json.verifierName ?? undefined } : {}),
+      ...(fields.proof !== undefined ? { proof: json.proof ?? undefined } : {}),
+      ...(showIdentity !== undefined ? { showIdentity: showIdentity || undefined } : {}),
+    });
+    return { ok: true, listedAt: p.listedAt ?? Date.now(), verifierName: json.verifierName ?? null, proof: json.proof ?? null, ...(showIdentity !== undefined ? { showIdentity } : {}) };
   }
   return { ok: false, error: json.error ?? `HTTP ${res.status}`, status: res.status };
 }
