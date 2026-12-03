@@ -102,8 +102,9 @@ export interface WallCard {
   /** README chipnet test runs seeded onto the wall. */
   legacy: boolean;
   /**
-   * Only when the staker turned on identity badges: the full P2PKH addresses of the staker and of the verifiers (the
-   * demo verifier left out), so a visitor's browser can check which Nostr keys they're linked to (src/lib/tambatLookup.ts).
+   * Only on the one-pledge read (`GET /api/wall?id=`, not cached at the edge) and only when the staker turned on identity
+   * badges: the full P2PKH addresses of the staker and of the verifiers (the demo verifier left out), so a visitor's
+   * browser can check which Nostr keys they're linked to (src/lib/tambatLookup.ts).
    */
   identity?: { staker: string; verifiers: string[] };
 }

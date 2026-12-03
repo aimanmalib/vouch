@@ -20,7 +20,24 @@ import {
   secp256k1,
   utf8ToBin,
 } from '@bitauth/libauth';
-import { checkLink, checkTxProof, claimSpellings, claimsOf, eventValid, mainnetP2pkh, MAX_CLAIMS, messageHash, profileName, proofTxids, recoverSigner, verificationText, type Event, type TxEvidence } from '@/lib/tambat';
+import {
+  checkLink,
+  checkTxProof,
+  claimSpellings,
+  claimsOf,
+  eventValid,
+  mainnetP2pkh,
+  MAX_CLAIMS,
+  MAX_EVENTS_PER_AUTHOR,
+  MAX_PROOFS_PER_CLAIM,
+  messageHash,
+  profileName,
+  proofTxids,
+  recoverSigner,
+  verificationText,
+  type Event,
+  type TxEvidence,
+} from '@/lib/tambat';
 import { shortNpub } from '@/lib/format';
 
 const V = JSON.parse(readFileSync(new URL('./fixtures/tambat-links.json', import.meta.url), 'utf8'));
@@ -162,6 +179,12 @@ describe('what must fail', () => {
     // So does an event with more claims than a person has wallets (each one costs a signature check).
     expect(checkLink(bch.payload, nostr.pk, [link(nostr.sk, Array.from({ length: MAX_CLAIMS + 1 }, () => good))])).toMatchObject({ ok: false, detail: expect.stringMatching(/more than/) });
     expect(checkLink(bch.payload, nostr.pk, [link(nostr.sk, Array.from({ length: MAX_CLAIMS }, () => good))]).ok).toBe(true);
+    // A claim joining more proofs than a person writes fails; the limit itself passes.
+    const sig = good[2];
+    expect(checkLink(bch.payload, nostr.pk, [link(nostr.sk, [['i', good[1], Array(MAX_PROOFS_PER_CLAIM + 1).fill(sig).join('|')]])])).toMatchObject({ ok: false, why: 'claim_failed' });
+    expect(checkLink(bch.payload, nostr.pk, [link(nostr.sk, [['i', good[1], Array(MAX_PROOFS_PER_CLAIM).fill(sig).join('|')]])]).ok).toBe(true);
+    // `tx: <txid>` with a space isn't a txid, as in Tambat's own verifier.
+    expect(checkLink(bch.payload, nostr.pk, [link(nostr.sk, [['i', good[1], `tx: ${'ab'.repeat(32)}`]])], { ['ab'.repeat(32)]: { raw: '', sources: {} } })).toMatchObject({ ok: false, why: 'claim_failed' });
     // Other platforms are not BCH claims and are ignored; `msg:` before a signature is allowed.
     expect(checkLink(bch.payload, nostr.pk, [link(nostr.sk, [['i', 'github:someone', 'gist'], ['i', good[1], `msg:${good[2]}`]])]).ok).toBe(true);
   });
@@ -226,6 +249,10 @@ describe('signed messages, names and helpers', () => {
     expect(profileName([profile(JSON.stringify({ name: 'Someone else' }), 9, nostrKey(11).sk)], n.pk)).toBeUndefined();
     expect(profileName([profile('not json', 4)], n.pk)).toBeUndefined();
     expect([...profileName([profile(JSON.stringify({ name: 'x'.repeat(100) }), 5)], n.pk)!]).toHaveLength(40);
+    // Forged newer profiles: a few are skipped; more than an author's limit and no name is shown rather than an old one.
+    const forged2 = (k: number) => Array.from({ length: k }, (_, i) => ({ ...profile(JSON.stringify({ name: 'Satoshi' }), 100 + i), sig: newer.sig }));
+    expect(profileName([newer, ...forged2(MAX_EVENTS_PER_AUTHOR - 1)], n.pk)).toBe('Miguel (StrungSafe)');
+    expect(profileName([newer, ...forged2(MAX_EVENTS_PER_AUTHOR + 1)], n.pk)).toBeUndefined();
   });
 
   it('reads any network’s P2PKH address as its mainnet form, and nothing else', () => {

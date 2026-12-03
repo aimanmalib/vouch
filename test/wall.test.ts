@@ -605,14 +605,19 @@ describe('display names, proof, public page, my vouches', () => {
     expect(store.rows[0].verifierName).toBe('Miguel (StrungSafe)');
   });
 
-  it('identity badges on a group pledge list every verifier, on the public page and the wall', async () => {
+  it('identity badges on a group pledge list every verifier on its public page, and nowhere else', async () => {
     const b = v2Pledge();
     await list(b.body);
     await updateListing({ pledgeId: b.stored.id, listSecret: b.listSecret, listNonce: b.listNonce, showIdentity: true, ip: '1.2.3.4' }, deps());
     const card = await readPledge(b.stored.id, { ...deps(), now: 10_000_000, demoPubkey: null });
     expect(card?.identity).toEqual({ staker: staker.address, verifiers: vs.map((v) => v.address) });
-    const wall = await readWall('chipnet', { ...deps(), fresh: true, now: 10_000_000, demoPubkey: vs[1].hex });
-    expect(wall.cards[0].identity).toEqual({ staker: staker.address, verifiers: [vs[0].address, vs[2].address] });
+    expect((await readPledge(b.stored.id, { ...deps(), now: 10_000_000, demoPubkey: vs[1].hex }))?.identity).toEqual({ staker: staker.address, verifiers: [vs[0].address, vs[2].address] });
+    // The wall and "My vouches" lists never carry full addresses, even for a pledge with badges on.
+    const wall = await readWall('chipnet', { ...deps(), fresh: true, now: 10_000_000, demoPubkey: null });
+    expect(wall.cards[0].identity).toBeUndefined();
+    expect(JSON.stringify(wall)).not.toContain(staker.address);
+    const mine = await readForVerifier('chipnet', vs[0].hex, { ...deps(), now: 10_000_000, demoPubkey: null });
+    expect(mine[0].identity).toBeUndefined();
   });
 
   it('hides a hidden listing from the public page', async () => {

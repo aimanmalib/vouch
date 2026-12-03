@@ -93,7 +93,7 @@ export function IdentityBadge({ address, identity, label }: { address: string; i
       <div className="id-line" aria-live="polite" data-testid="id-unchecked">
         {lead}
         <span className="id-muted">
-          A Nostr link with an on-chain proof couldn’t be checked just now.{' '}
+          Couldn’t fully check this key’s Nostr link just now.{' '}
           <a href={tambatLookupUrl(address)} target="_blank" rel="noreferrer">
             Check it on Tambat
           </a>

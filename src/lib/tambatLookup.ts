@@ -1,14 +1,19 @@
 // Find Tambat links for BCH addresses on Nostr relays and check them in this browser (src/lib/tambat.ts holds the checks).
 // Three relay rounds for any number of addresses: the events that claim them (`#i`), the newest event of each author who
 // claimed one (a newer event without the claim revokes it), and those authors' profiles (a name is shown only for a key
-// that passes), asked for while any on-chain proofs are read. Proof transactions come from the chain through the app's
-// usual provider (Electrum, else the /api/chain proxy); a chain server can't forge one, because every transaction is
+// that passes), asked for while any on-chain proofs are read. Proof transactions come from the chain through a provider
+// of their own (Electrum, else the /api/chain proxy); a chain server can't forge one, because every transaction is
 // checked against its txid and run through the BCH virtual machine.
+//
+// Relays can send anything, and anyone can publish events that name an address. Nothing a relay sends can make a key
+// show as linked when it isn't: events are checked here (not by the relay pool, which would check every one), each
+// author's events are looked at apart from everyone else's, and a look-up that had to stop short says "unchecked",
+// never "linked" or "not linked".
 import { AbstractSimplePool } from 'nostr-tools/abstract-pool';
-import { verifyEvent } from 'nostr-tools/pure';
 import type { Filter } from 'nostr-tools/filter';
 import { binToHex, decodeTransaction, hashTransaction, hexToBin } from '@bitauth/libauth';
-import { getProvider } from './providers';
+import type { NetworkProvider } from 'cashscript';
+import { createProvider } from './providers';
 import { TAMBAT_RELAYS } from './config';
 import {
   checkClaims,
@@ -16,11 +21,12 @@ import {
   claimsOf,
   eventValid,
   isEventShape,
-  isNewer,
   linkVerdict,
   LINK_KIND,
   mainnetP2pkh,
+  MAX_EVENTS_PER_AUTHOR,
   MAX_PROOF_INPUTS,
+  newestValid,
   profileName,
   proofTxids,
   targetClaim,
@@ -32,7 +38,7 @@ import {
 export type Identity =
   /** The key behind this address signed for this Nostr key, and the link is still the key's newest. */
   | { state: 'linked'; npub: string; pubkey: string; name?: string; proof: 'message' | 'tx' }
-  /** A link resting on an on-chain proof that couldn't be read just now: neither passed nor failed. */
+  /** Couldn't be checked to the end (a proof transaction wasn't read, or relays sent more than a look-up checks). */
   | { state: 'unchecked' }
   | { state: 'not_linked' }
   /** No relay answered, so nothing was checked either way. */
@@ -43,21 +49,22 @@ export type RelayQuery = (filter: Filter) => Promise<{ events: unknown[]; reache
 /** Raw hex of a mainnet transaction, or null when it can't be read. Must not reject. */
 export type TxReader = (txid: string) => Promise<string | null>;
 
-// Bounds on what relays can make a visitor's browser do. Anyone can publish events that name an address, so a look-up
-// checks each event's signature once, follows a few authors, and reads a few proof transactions; past that, a link is
-// shown as unchecked, never as passed.
-/** Events read from one relay round. */
-export const MAX_EVENTS = 300;
-/** Authors followed per look-up: a key is in a handful of genuine links, the rest is relay spam. */
-export const MAX_AUTHORS = 20;
-/** Proof transactions read per look-up. */
+// Bounds on the work relays can cause. Past any of them the answer is "unchecked".
+/** Claim checks in the first round (each at most one BCH signature recovery). */
+export const MAX_CHECKS = 2000;
+/** Authors followed for one address: a key is in a handful of genuine links, the rest is relay spam. */
+export const MAX_AUTHORS_PER_ADDRESS = 10;
+/** Proof transactions read per look-up, and per event. */
 export const MAX_PROOF_TXS = 6;
+export const MAX_TXS_PER_EVENT = 2;
 
 /** One relay pool for a whole look-up (its rounds reuse the connections); `close` when done. */
 export function relayPool(relays: string[] = TAMBAT_RELAYS, timeoutMs = 4000): { query: RelayQuery; close: () => void } {
   const reached = new Set<string>();
   const pool = new AbstractSimplePool({
-    verifyEvent,
+    // Every event is checked here, and only the ones that matter: a pool that checked each one a relay sends would let
+    // that relay keep the browser busy.
+    verifyEvent: () => true,
     websocketImplementation: globalThis.WebSocket,
     // A relay that accepts the connection but never answers must not hold the look-up past its timeout.
     maxWaitForConnection: timeoutMs,
@@ -76,10 +83,12 @@ export function relayPool(relays: string[] = TAMBAT_RELAYS, timeoutMs = 4000): {
   };
 }
 
-/** Mainnet transactions through the app's provider. */
+let chain: NetworkProvider | null = null;
+/** Mainnet transactions, through a provider of their own: a failed read here mustn't send the app's own chain access to its fallback. */
 export const chainTxReader: TxReader = async (txid) => {
   try {
-    const hex = await getProvider('mainnet').getRawTransaction(txid);
+    chain ??= createProvider('mainnet');
+    const hex = await chain.getRawTransaction(txid);
     return typeof hex === 'string' && hex ? hex : null;
   } catch {
     return null;
@@ -134,62 +143,89 @@ export async function lookupIdentities(addresses: string[], deps: { query: Relay
   }
   if (!targets.size) return out;
 
-  const found = await deps.query({ kinds: [LINK_KIND], '#i': [...spellings], limit: MAX_EVENTS });
+  const found = await deps.query({ kinds: [LINK_KIND], '#i': [...spellings], limit: 500 });
   if (found.reached === 0) {
     for (const a of targets.keys()) out.set(a, { state: 'unreachable' });
     return out;
   }
-  const payloads = [...targets.values()];
-  const claimsATarget = (e: Event) => claimsOf(e).some((c) => c.payload && payloads.some((p) => sameBytes(p, c.payload!)));
-  // Anyone can publish events naming an address. Cheapest check first: the BCH signature for the address (spam fails
-  // it), then the event's own signature. Authors whose signed message checks out are followed before those whose link
-  // rests on a transaction not read yet.
-  const candidates = new Map<string, { e: Event; tx: boolean }>();
-  for (const e of found.events.slice(0, MAX_EVENTS)) {
-    if (!isEventShape(e) || e.kind !== LINK_KIND || candidates.has(e.id)) continue;
-    const forms = payloads.map((p) => targetClaim(e, p)).filter((f) => f !== null);
-    if (forms.length && eventValid(e)) candidates.set(e.id, { e, tx: !forms.includes('message') });
-  }
-  const ordered = [...candidates.values()].sort((a, b) => Number(a.tx) - Number(b.tx));
-  const claimants = [...new Set(ordered.map((c) => c.e.pubkey))].slice(0, MAX_AUTHORS);
-  // Each claimant's newest event decides (a newer one without the claim revokes it), so ask for it by author too. Only
-  // an event that would be the newest so far has its signature checked.
-  const latest = claimants.length ? await deps.query({ kinds: [LINK_KIND], authors: claimants, limit: MAX_EVENTS }) : { events: [] };
-  const newest = new Map<string, Event>();
-  for (const e of [...ordered.map((c) => c.e), ...latest.events.slice(0, MAX_EVENTS)]) {
-    if (!isEventShape(e) || e.kind !== LINK_KIND || !claimants.includes(e.pubkey)) continue;
-    const best = newest.get(e.pubkey);
-    if ((best && !isNewer(e, best)) || !eventValid(e)) continue;
-    newest.set(e.pubkey, e);
-  }
 
-  // Profiles of the claimants are asked for while the chain is read; only those of keys that pass are used.
-  const profiles = newest.size ? deps.query({ kinds: [0], authors: [...newest.keys()], limit: MAX_EVENTS }) : null;
-  // Read the chain only for proofs in newest events that still claim one of the addresses.
+  // Round 1: candidate links for each address. Cheapest check first, the BCH signature for that address (spam fails
+  // it), then the event's own signature.
+  const candidates = new Map<string, Array<{ e: Event; tx: boolean }>>([...targets.keys()].map((a) => [a, []]));
+  const seen = new Set<string>();
+  let checks = 0;
+  let stoppedShort = false;
+  for (const e of found.events) {
+    if (!isEventShape(e) || e.kind !== LINK_KIND || seen.has(`${e.id}:${e.sig}`)) continue;
+    seen.add(`${e.id}:${e.sig}`);
+    let valid: boolean | undefined;
+    for (const [a, payload] of targets) {
+      if (++checks > MAX_CHECKS) break;
+      const form = targetClaim(e, payload);
+      if (!form || !(valid ??= eventValid(e))) continue;
+      candidates.get(a)!.push({ e, tx: form === 'tx' });
+    }
+    if (checks > MAX_CHECKS) {
+      stoppedShort = true;
+      break;
+    }
+  }
+  // Authors whose signed message checked out come first, then those resting on a transaction not read yet. Each address
+  // follows its own few, so a key linked to many Nostr keys can't crowd out another address on the page.
+  const followed = new Map<string, string[]>();
+  const crowded = new Set<string>();
+  for (const [a, list] of candidates) {
+    const authors = [...new Set([...list].sort((x, y) => Number(x.tx) - Number(y.tx)).map((c) => c.e.pubkey))];
+    if (authors.length > MAX_AUTHORS_PER_ADDRESS) crowded.add(a);
+    followed.set(a, authors.slice(0, MAX_AUTHORS_PER_ADDRESS));
+  }
+  const claimants = [...new Set([...followed.values()].flat())];
+
+  // Round 2: each claimant's newest event decides (a newer one without the claim revokes it). Events are sorted by
+  // author before anything is looked at, so one author's flood can't push out another author's revocation.
+  const latest = claimants.length ? await deps.query({ kinds: [LINK_KIND], authors: claimants, limit: claimants.length * MAX_EVENTS_PER_AUTHOR }) : { events: [] };
+  const byAuthor = new Map<string, unknown[]>(claimants.map((pk) => [pk, []]));
+  for (const e of [...[...candidates.values()].flat().map((c) => c.e), ...latest.events]) {
+    const pk = (e as { pubkey?: unknown } | null)?.pubkey;
+    if (typeof pk === 'string') byAuthor.get(pk)?.push(e);
+  }
+  const newest = new Map(claimants.map((pk) => [pk, newestValid(byAuthor.get(pk)!, pk, LINK_KIND)]));
+
+  // Profiles are asked for while the chain is read; only those of keys that pass are used.
+  const known = claimants.filter((pk) => newest.get(pk));
+  const profiles = known.length ? deps.query({ kinds: [0], authors: known, limit: known.length * MAX_EVENTS_PER_AUTHOR }) : null;
+  // Read the chain only for proofs in newest events that still claim one of the addresses, in the authors' order.
+  const payloads = [...targets.values()];
   const txids = new Set<string>();
-  for (const e of newest.values()) if (claimsATarget(e)) for (const t of proofTxids(e)) txids.add(t);
+  for (const pk of claimants) {
+    const e = newest.get(pk);
+    if (!e || !(claimsOf(e) ?? []).some((c) => c.payload && payloads.some((p) => sameBytes(p, c.payload!)))) continue;
+    for (const t of proofTxids(e).slice(0, MAX_TXS_PER_EVENT)) txids.add(t);
+  }
   const txs = txids.size ? await readEvidence([...txids].slice(0, MAX_PROOF_TXS), deps.readTx) : {};
 
   const checked = new Map<string, ClaimsCheck>();
   for (const [a, payload] of targets) {
     let best: { npub: string; pubkey: string; createdAt: number; proof: 'message' | 'tx' } | null = null;
-    let unchecked = false;
-    for (const [pk, e] of newest) {
-      if (!claimsOf(e).some((c) => c.payload && sameBytes(c.payload, payload))) continue;
+    let unsure = stoppedShort || crowded.has(a);
+    for (const pk of followed.get(a)!) {
+      const e = newest.get(pk);
+      if (e === undefined) unsure = true; // its newest events were all forged, and there were more than a look-up checks
+      if (!e) continue;
       if (!checked.has(pk)) checked.set(pk, checkClaims(e, txs));
       const r = linkVerdict(payload, e, checked.get(pk)!);
       if (r.ok) {
         if (!best || r.createdAt > best.createdAt) best = r;
-      } else if (r.why === 'tx_unread') unchecked = true;
+      } else if (r.why === 'tx_unread') unsure = true;
     }
-    out.set(a, best ? { state: 'linked', npub: best.npub, pubkey: best.pubkey, proof: best.proof } : { state: unchecked ? 'unchecked' : 'not_linked' });
+    out.set(a, best ? { state: 'linked', npub: best.npub, pubkey: best.pubkey, proof: best.proof } : { state: unsure ? 'unchecked' : 'not_linked' });
   }
 
   if (profiles && [...out.values()].some((i) => i.state === 'linked')) {
     const { events } = await profiles;
     for (const [a, i] of out) {
       if (i.state !== 'linked') continue;
-      const name = profileName(events.slice(0, MAX_EVENTS), i.pubkey);
+      const name = profileName(events, i.pubkey);
       if (name) out.set(a, { ...i, name });
     }
   }

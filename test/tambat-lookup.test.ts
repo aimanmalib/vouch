@@ -6,7 +6,8 @@ import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { npubEncode } from 'nostr-tools/nip19';
 import type { Filter } from 'nostr-tools/filter';
 import { binToBase64, CashAddressType, encodeCashAddress, flattenBinArray, hash160, secp256k1 } from '@bitauth/libauth';
-import { lookupIdentities, readEvidence, MAX_AUTHORS, type RelayQuery, type TxReader } from '@/lib/tambatLookup';
+import { lookupIdentities, readEvidence, MAX_AUTHORS_PER_ADDRESS, MAX_CHECKS, type RelayQuery, type TxReader } from '@/lib/tambatLookup';
+import { MAX_EVENTS_PER_AUTHOR } from '@/lib/tambat';
 import { parseRelays, DEFAULT_TAMBAT_RELAYS, tambatLookupUrl } from '@/lib/config';
 import { mainnetP2pkh, messageHash, verificationText } from '@/lib/tambat';
 
@@ -149,13 +150,91 @@ describe('lookupIdentities', () => {
     const badTx = Array.from({ length: 30 }, (_, i) => junk(100 + i, `tx:${(i + 1).toString(16).padStart(64, '0')}`));
     const { query, asked } = relays([...badSig, ...badTx, P.event]);
     const ids = await lookupIdentities([P.address], { query, readTx: noChain });
-    expect(asked[1].authors!.length).toBeLessThanOrEqual(MAX_AUTHORS);
+    expect(asked[1].authors!.length).toBeLessThanOrEqual(MAX_AUTHORS_PER_ADDRESS);
     expect(asked[1].authors![0]).toBe(P.event.pubkey);
     expect(asked[1].authors).not.toContain(badSig[0].pubkey);
     expect(ids.get(P.address)).toMatchObject({ state: 'linked', pubkey: P.event.pubkey });
     // Without the real link, the unreadable "proofs" leave it unchecked: never linked, and never a false "not linked".
     const alone = await lookupIdentities([P.address], { query: relays([...badSig, ...badTx]).query, readTx: noChain });
     expect(alone.get(P.address)).toEqual({ state: 'unchecked' });
+  });
+
+  it('a hostile relay flooding the authors round with its own events can’t hide a revocation (no false "linked")', async () => {
+    const k = ownLink(8);
+    const revoked = finalizeEvent({ kind: 10011, created_at: 200, tags: [], content: '' }, k.sk);
+    const x = new Uint8Array(32).fill(80);
+    // Round 1: K's old claiming event, and the newest event of the relay's own key X, which claims the address with an
+    // unreadable proof (that makes X an author the look-up follows).
+    const xClaim = finalizeEvent({ kind: 10011, created_at: 5000, tags: [['i', `bch:${k.address}`, `tx:${'ab'.repeat(32)}`]], content: '' }, x);
+    // Round 2: 350 events signed by X arrive before the honest relays' revocation.
+    const flood = Array.from({ length: 350 }, (_, i) => finalizeEvent({ kind: 10011, created_at: 300 + i, tags: [], content: `${i}` }, x));
+    let round = 0;
+    const query: RelayQuery = async (f) => {
+      round++;
+      if (f['#i']) return { events: [k.event, xClaim], reached: 3 };
+      if (f.authors) return { events: [...flood, revoked], reached: 3 };
+      return { events: [], reached: 3 };
+    };
+    const ids = await lookupIdentities([k.address], { query, readTx: noChain });
+    expect(round).toBeGreaterThanOrEqual(2);
+    expect(ids.get(k.address)?.state).not.toBe('linked');
+    expect(ids.get(k.address)).toEqual({ state: 'unchecked' }); // X's unreadable proof leaves it unchecked
+  });
+
+  it('forged "newer" events in an author’s name: a few are skipped, too many make it unchecked, never an older link passed off', async () => {
+    const k = ownLink(9);
+    const forge = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...finalizeEvent({ kind: 10011, created_at: 1000 + i, tags: [], content: '' }, k.sk), sig: 'ab'.repeat(64) }));
+    const run = (forged: unknown[]) =>
+      lookupIdentities([k.address], { query: async (f) => ({ events: f['#i'] ? [k.event] : f.authors ? forged.concat(k.event) : [], reached: 2 }), readTx: noChain });
+    expect((await run(forge(MAX_EVENTS_PER_AUTHOR - 1))).get(k.address)).toMatchObject({ state: 'linked' });
+    expect((await run(forge(MAX_EVENTS_PER_AUTHOR + 5))).get(k.address)).toEqual({ state: 'unchecked' });
+  });
+
+  it('more junk than a look-up checks, before the real link: unchecked, not "no link"', async () => {
+    const junk = Array.from({ length: MAX_CHECKS + 5 }, (_, i) => ({
+      id: (i + 1).toString(16).padStart(64, '0'),
+      pubkey: 'cd'.repeat(32),
+      created_at: 10,
+      kind: 10011,
+      tags: [['i', `bch:${P.address}`, 'H' + 'A'.repeat(87)]],
+      content: '',
+      sig: 'ef'.repeat(64),
+    }));
+    const ids = await lookupIdentities([P.address], { query: relays([...junk, P.event]).query, readTx: noChain });
+    expect(ids.get(P.address)).toEqual({ state: 'unchecked' });
+  });
+
+  it('unsigned events claiming an on-chain proof can’t take a real author’s place', async () => {
+    // More forged events than the author limit, each claiming the address with a transaction and none signed, arrive first.
+    const forged = Array.from({ length: MAX_AUTHORS_PER_ADDRESS + 2 }, (_, i) => ({
+      id: (i + 1).toString(16).padStart(64, '0'),
+      pubkey: (i + 1).toString(16).padStart(64, 'a'),
+      created_at: 9_000_000_000,
+      kind: 10011,
+      tags: [['i', `bch:${T.address}`, `tx:${(i + 7).toString(16).padStart(64, '0')}`]],
+      content: '',
+      sig: 'ef'.repeat(64),
+    }));
+    const ids = await lookupIdentities([T.address], { query: relays([...forged, T.event]).query, readTx: chain({ [T.txid]: T.raw, ...T.sources }) });
+    expect(ids.get(T.address)).toMatchObject({ state: 'linked', pubkey: T.event.pubkey, proof: 'tx' });
+  });
+
+  it('a key linked to many Nostr keys can’t crowd out another address on the page', async () => {
+    const staker = ownLink(10);
+    const verifierPriv = new Uint8Array(32).fill(200);
+    const vPub = secp256k1.derivePublicKeyCompressed(verifierPriv) as Uint8Array;
+    const vAddress = encodeCashAddress({ prefix: 'bitcoincash', type: CashAddressType.p2pkh, payload: hash160(vPub) }).address;
+    const many = Array.from({ length: MAX_AUTHORS_PER_ADDRESS + 3 }, (_, i) => {
+      const sk = new Uint8Array(32).fill(120 + i);
+      const r = secp256k1.signMessageHashRecoverableCompact(verifierPriv, messageHash(verificationText(npubEncode(getPublicKey(sk)))));
+      if (typeof r === 'string') throw new Error(r);
+      const sig = binToBase64(flattenBinArray([Uint8Array.of(31 + r.recoveryId), r.signature]));
+      return finalizeEvent({ kind: 10011, created_at: 500 + i, tags: [['i', `bch:${vAddress}`, sig]], content: '' }, sk);
+    });
+    const ids = await lookupIdentities([vAddress, staker.address], { query: relays([...many, staker.event]).query, readTx: noChain });
+    expect(ids.get(staker.address)).toMatchObject({ state: 'linked', pubkey: getPublicKey(staker.sk) });
+    expect(ids.get(vAddress)).toMatchObject({ state: 'linked' });
   });
 
   it('a P2SH or garbage address is simply not linked, with no relay round', async () => {

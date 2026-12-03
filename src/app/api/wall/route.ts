@@ -21,7 +21,8 @@ export async function GET(req: NextRequest) {
     if (id) {
       const card = await readPledge(id, { store, chain: restChain });
       if (!card) return NextResponse.json({ error: 'Pledge not found' }, { status: 404, headers: { 'cache-control': 'no-store' } });
-      return NextResponse.json({ card }, { headers: { 'cache-control': CACHE } });
+      // A card with identity carries full addresses: not kept at the edge, so turning badges off takes effect at once.
+      return NextResponse.json({ card }, { headers: { 'cache-control': card.identity ? 'no-store' : CACHE } });
     }
     const verifier = q.get('verifier');
     if (verifier) {

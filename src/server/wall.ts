@@ -300,8 +300,9 @@ export async function readWall(network: BchNetwork, deps: ReadDeps): Promise<Wal
 }
 
 /**
- * Full P2PKH addresses of the staker and the verifiers (the demo verifier left out: it's this app's key), for a card
- * whose staker turned identity badges on. The visitor's browser looks their Tambat links up (src/lib/tambatLookup.ts).
+ * Full P2PKH addresses of the staker and the verifiers (the demo verifier left out: it's this app's key), for the public
+ * page of a pledge whose staker turned identity badges on. The visitor's browser looks their Tambat links up
+ * (src/lib/tambatLookup.ts). Only the one-pledge read carries them; the wall and "My vouches" lists never do.
  */
 function identityOf(t: PledgeTerms, network: BchNetwork, demo: string | null): NonNullable<WallCard['identity']> {
   const keys = t.version === 2 ? (t.verifierPubkeys ?? []) : [t.verifierPubkey];
@@ -311,7 +312,7 @@ function identityOf(t: PledgeTerms, network: BchNetwork, demo: string | null): N
   };
 }
 
-function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: number, tip: number | null): WallCard {
+function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: number, tip: number | null, withIdentity = false): WallCard {
   const t = JSON.parse(row.termsJson) as PledgeTerms;
   const v2 = row.version === 2;
   const isDemo = !v2 && !!demo && t.verifierPubkey.toLowerCase() === demo;
@@ -339,7 +340,7 @@ function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: nu
     ...(d.endTxid ? { endTxid: d.endTxid } : {}),
     contractAddress: row.contractAddress,
     legacy: row.legacy,
-    ...(row.showIdentity ? { identity: identityOf(t, row.network, demo) } : {}),
+    ...(withIdentity && row.showIdentity ? { identity: identityOf(t, row.network, demo) } : {}),
   };
 }
 
@@ -368,7 +369,7 @@ export async function readPledge(pledgeId: string, deps: ReadDeps): Promise<Wall
   if (!d) return null;
   let tip: number | null = null;
   if (d.state === 'active') tip = await deps.chain.height(row.network).catch(() => null);
-  return cardFrom(row, d, demo, now, tip);
+  return cardFrom(row, d, demo, now, tip, true);
 }
 
 export interface UpdateListingInput {

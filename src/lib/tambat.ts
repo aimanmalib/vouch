@@ -43,6 +43,13 @@ const PLATFORMS = ['bch', 'bitcoincash'] as const;
 export const MAX_PROOF_INPUTS = 20;
 /** An event with more BCH claims than this fails: a person links a few wallets, and each claim costs a signature check. */
 export const MAX_CLAIMS = 20;
+/** A claim may join this many proofs with `|`; one with more fails. */
+export const MAX_PROOFS_PER_CLAIM = 4;
+/**
+ * Events of one author looked at, newest first, to find its newest valid one. Forged events can't make a look-up check
+ * more than this; when none of them is valid and there were more, the author's newest event is unknown.
+ */
+export const MAX_EVENTS_PER_AUTHOR = 20;
 /** Nostr profile names are cut to this many characters. */
 export const NAME_SHOWN_MAX = 40;
 
@@ -131,26 +138,42 @@ export interface Claim {
 function parseProof(value: string): Proof {
   const v = value.trim();
   if (HEX64.test(v)) return { form: 'tx', txid: v };
-  if (v.toLowerCase().startsWith('tx:')) return { form: 'tx', txid: v.slice(3).trim().toLowerCase() };
+  if (v.toLowerCase().startsWith('tx:')) return { form: 'tx', txid: v.slice(3).toLowerCase() };
   if (v.startsWith('msg:')) return { form: 'message', signature: v.slice(4) };
   return { form: 'message', signature: v };
 }
 
-/** The BCH claims of an event: `i` tags under `bch:` or `bitcoincash:`. Other platforms (github:, twitter:…) are ignored. */
-export function claimsOf(event: Event): Claim[] {
-  const out: Claim[] = [];
+const parsed = new WeakMap<Event, Claim[] | null>();
+const TOO_MANY = `more than ${MAX_CLAIMS} claims, or more than ${MAX_PROOFS_PER_CLAIM} proofs in one claim`;
+
+/**
+ * The BCH claims of an event: `i` tags under `bch:` or `bitcoincash:`; other platforms (github:, twitter:…) are ignored.
+ * null when it has more claims (MAX_CLAIMS) or a claim more proofs (MAX_PROOFS_PER_CLAIM) than a person writes: such an
+ * event isn't checked, and it can't link anything. Read once per event object.
+ */
+export function claimsOf(event: Event): Claim[] | null {
+  const known = parsed.get(event);
+  if (known !== undefined) return known;
+  let out: Claim[] | null = [];
   for (const tag of event.tags) {
     if (tag[0] !== 'i' || typeof tag[1] !== 'string') continue;
     const name = PLATFORMS.find((p) => tag[1].startsWith(`${p}:`));
     if (!name) continue;
+    const proofs = (tag[2] ?? '').split('|');
+    if (out.length === MAX_CLAIMS || proofs.length > MAX_PROOFS_PER_CLAIM) {
+      out = null;
+      break;
+    }
     const address = tag[1].slice(name.length + 1);
-    out.push({ address, payload: claimPayload(address), proofs: (tag[2] ?? '').split('|').map(parseProof) });
+    out.push({ address, payload: claimPayload(address), proofs: proofs.map(parseProof) });
   }
+  parsed.set(event, out);
   return out;
 }
 
 /** Txids of the on-chain proofs in an event, to read from the chain before `checkLink`. */
-export const proofTxids = (event: Event) => [...new Set(claimsOf(event).flatMap((c) => c.proofs.flatMap((p) => (p.form === 'tx' ? [p.txid] : []))))];
+export const proofTxids = (event: Event) =>
+  [...new Set((claimsOf(event) ?? []).flatMap((c) => c.proofs.flatMap((p) => (p.form === 'tx' && HEX64.test(p.txid) ? [p.txid] : []))))];
 
 const MAGIC = utf8ToBin('Bitcoin Signed Message:\n');
 
@@ -248,16 +271,18 @@ export function checkTxProof(txid: string, payload: Uint8Array, npub: string, ev
 
 export type LinkCheck =
   | { ok: true; pubkey: string; npub: string; createdAt: number; proof: 'message' | 'tx' }
-  | { ok: false; why: 'no_event' | 'not_claimed' | 'claim_failed' | 'tx_unread'; detail?: string };
+  | { ok: false; why: 'no_event' | 'unknown' | 'not_claimed' | 'claim_failed' | 'tx_unread'; detail?: string };
 
-/** The newest valid kind 10011 event of `pubkey` among `events` (unverified input; anything invalid is skipped). */
-export function newestLinkEvent(events: unknown[], pubkey: string): Event | null {
-  let best: Event | null = null;
-  for (const e of events) {
-    if (!eventValid(e) || e.kind !== LINK_KIND || e.pubkey !== pubkey) continue;
-    if (!best || isNewer(e, best)) best = e;
-  }
-  return best;
+/**
+ * The newest valid event of `pubkey` and `kind` among `events` (unverified input). Only the MAX_EVENTS_PER_AUTHOR newest
+ * are checked, newest first: null when none of them is valid and there were no more, undefined when there were more (so
+ * the newest valid event is unknown, never an older one taken for it).
+ */
+export function newestValid(events: unknown[], pubkey: string, kind: number): Event | null | undefined {
+  const mine = events.filter((e): e is Event => isEventShape(e) && e.pubkey === pubkey && e.kind === kind);
+  mine.sort((a, b) => (isNewer(a, b) ? -1 : isNewer(b, a) ? 1 : 0));
+  for (const e of mine.slice(0, MAX_EVENTS_PER_AUTHOR)) if (verifyEvent(plain(e))) return e;
+  return mine.length > MAX_EVENTS_PER_AUTHOR ? undefined : null;
 }
 
 export type ClaimsCheck = { ok: true; byTx: Uint8Array[] } | { ok: false; why: 'claim_failed' | 'tx_unread'; detail?: string };
@@ -269,7 +294,7 @@ export type ClaimsCheck = { ok: true; byTx: Uint8Array[] } | { ok: false; why: '
  */
 export function checkClaims(event: Event, txs: Record<string, TxEvidence> = {}): ClaimsCheck {
   const claims = claimsOf(event);
-  if (claims.length > MAX_CLAIMS) return { ok: false, why: 'claim_failed', detail: `more than ${MAX_CLAIMS} claims` };
+  if (!claims) return { ok: false, why: 'claim_failed', detail: TOO_MANY };
   const npub = npubEncode(event.pubkey);
   const text = verificationText(npub);
   const separate = (key: Uint8Array) => binToHex(key.slice(1, 33)) !== event.pubkey;
@@ -284,6 +309,7 @@ export function checkClaims(event: Event, txs: Record<string, TxEvidence> = {}):
         if (!key) return { ok: false, why: 'claim_failed', detail: 'a BCH signature can’t be read' };
         if (!same(hash160(key), c.payload)) return { ok: false, why: 'claim_failed', detail: `${c.address} didn’t sign for ${npub}` };
       } else {
+        if (!HEX64.test(p.txid)) return { ok: false, why: 'claim_failed', detail: `${p.txid} is not a transaction id` };
         const evidence = txs[p.txid];
         if (!evidence) {
           unread = true;
@@ -308,10 +334,11 @@ export function checkClaims(event: Event, txs: Record<string, TxEvidence> = {}):
 export function targetClaim(event: Event, target: Uint8Array): 'message' | 'tx' | null {
   let form: 'message' | 'tx' | null = null;
   let text: string | null = null;
-  for (const c of claimsOf(event)) {
+  for (const c of claimsOf(event) ?? []) {
     if (!c.payload || !same(c.payload, target)) continue;
     for (const p of c.proofs) {
       if (p.form === 'tx') {
+        if (!HEX64.test(p.txid)) return null;
         form = 'tx';
         continue;
       }
@@ -325,11 +352,13 @@ export function targetClaim(event: Event, target: Uint8Array): 'message' | 'tx' 
 }
 
 /** Does this event (its author's newest valid one) link the key hash `target`, given its claims' check? */
-export function linkVerdict(target: Uint8Array, event: Event, claims: ClaimsCheck): LinkCheck {
+export function linkVerdict(target: Uint8Array, event: Event, check: ClaimsCheck): LinkCheck {
+  const list = claimsOf(event);
+  if (!list) return { ok: false, why: 'claim_failed', detail: TOO_MANY };
   // A newer event without the claim replaces the older one: that is how a link is revoked.
-  if (!claimsOf(event).some((c) => c.payload && same(c.payload, target))) return { ok: false, why: 'not_claimed' };
-  if (!claims.ok) return claims;
-  return { ok: true, pubkey: event.pubkey, npub: npubEncode(event.pubkey), createdAt: event.created_at, proof: claims.byTx.some((p) => same(p, target)) ? 'tx' : 'message' };
+  if (!list.some((c) => c.payload && same(c.payload, target))) return { ok: false, why: 'not_claimed' };
+  if (!check.ok) return check;
+  return { ok: true, pubkey: event.pubkey, npub: npubEncode(event.pubkey), createdAt: event.created_at, proof: check.byTx.some((p) => same(p, target)) ? 'tx' : 'message' };
 }
 
 /**
@@ -337,7 +366,8 @@ export function linkVerdict(target: Uint8Array, event: Event, claims: ClaimsChec
  * unverified); the author's newest valid kind 10011 event decides, and every claim in it must pass (`checkClaims`).
  */
 export function checkLink(target: Uint8Array, pubkey: string, events: unknown[], txs: Record<string, TxEvidence> = {}): LinkCheck {
-  const event = newestLinkEvent(events, pubkey);
+  const event = newestValid(events, pubkey, LINK_KIND);
+  if (event === undefined) return { ok: false, why: 'unknown' };
   if (!event) return { ok: false, why: 'no_event' };
   return linkVerdict(target, event, checkClaims(event, txs));
 }
@@ -348,11 +378,7 @@ export function checkLink(target: Uint8Array, pubkey: string, events: unknown[],
  * only ever shown next to the npub.
  */
 export function profileName(events: unknown[], pubkey: string): string | undefined {
-  let best: Event | null = null;
-  for (const e of events) {
-    if (!eventValid(e) || e.kind !== 0 || e.pubkey !== pubkey) continue;
-    if (!best || isNewer(e, best)) best = e;
-  }
+  const best = newestValid(events, pubkey, 0);
   if (!best) return undefined;
   let meta: Record<string, unknown>;
   try {
