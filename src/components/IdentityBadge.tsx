@@ -98,13 +98,14 @@ export function IdentityBadge({ address, identity, label }: { address: string; i
   );
 }
 
-/** Said once under the badge: what was checked, that names are self-chosen, and that this page talks to third-party relays and Tambat. */
+/** Said once under the badge: what was checked, that names are self-chosen, and that this page talks to third-party relays, a BCH server and Tambat. */
 export function IdentityNote() {
   return (
     <p className="footnote id-note" data-testid="id-note">
-      Tambat links (NIP-39) are checked in your browser: the staker’s key signed for its Nostr key. Profile names are
-      chosen by their owners. This page connects to the default public Nostr relays, which see your IP and the address
-      being looked up. Badge links go to {TAMBAT_HOST}, a third-party site.
+      Tambat links (NIP-39) are checked in your browser: a link means the staker’s key signed for that Nostr key. Profile
+      names are chosen by their owners. This page connects to the default public Nostr relays, which see your IP and the
+      address being looked up. A link proven on chain is read from a public BCH server, which also sees your IP. Badge
+      links go to {TAMBAT_HOST}, a third-party site.
     </p>
   );
 }

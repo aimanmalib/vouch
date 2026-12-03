@@ -646,8 +646,9 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
                     <span className="choice-help">
                       Visitors’ browsers check whether your key is linked to a Nostr key with Tambat. This puts your full
                       address on the public page. Their browsers connect to the default public Nostr relays, which see
-                      their IP and the address being looked up. Badge links go to {TAMBAT_HOST}, a third-party site.
-                      Relays are not contacted until you save.
+                      their IP and the address being looked up, and read a link proven on chain from a public BCH
+                      server. Badge links go to {TAMBAT_HOST}, a third-party site.
+                      {identityOn ? null : ' Relays are not contacted until you save.'}
                     </span>
                   </span>
                 </label>

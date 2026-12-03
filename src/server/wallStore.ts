@@ -37,7 +37,7 @@ export interface ListingRow {
   proof?: string | null;
   /** ms, funding tx time when known. Null on older rows until next state read. */
   lockedAt?: number | null;
-  /** The staker turned on identity badges: the public card then carries full staker and verifier addresses. */
+  /** The staker turned on identity badges: the one-pledge read then carries the staker's full address. */
   showIdentity?: boolean | null;
 }
 
