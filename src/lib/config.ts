@@ -35,11 +35,16 @@ export const TAMBAT_RELAYS = parseRelays(process.env.NEXT_PUBLIC_TAMBAT_RELAYS);
 
 export const DEFAULT_TAMBAT_URL = 'https://tambat.sasateguh.com';
 
-/** An https:// URL with no trailing slash; anything else (including http or javascript) is the default. */
+/**
+ * The origin and path of an https:// URL, with no trailing slash. Anything else is the default: another scheme (http,
+ * javascript), a query, fragment or credentials (the look-up link adds its own query), or a spelling the URL parser only
+ * accepts by fixing it up, such as `https:tambat.example`, which a link on this site would resolve against the site itself.
+ */
 export function parseTambatUrl(raw: string | undefined): string {
-  const s = (raw ?? '').trim().replace(/\/+$/, '');
+  const s = (raw ?? '').trim();
   try {
-    if (s && new URL(s).protocol === 'https:') return s;
+    const u = new URL(s);
+    if (/^https:\/\//i.test(s) && !u.search && !u.hash && !u.username && !u.password) return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
   } catch {
     /* not a URL */
   }

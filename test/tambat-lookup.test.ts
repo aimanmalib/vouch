@@ -278,6 +278,20 @@ describe('config', () => {
     expect(parseTambatUrl(' https://tambat.example/path/ ')).toBe('https://tambat.example/path');
     expect(parseTambatUrl(DEFAULT_TAMBAT_URL)).toBe(DEFAULT_TAMBAT_URL);
   });
+
+  it('keeps only the origin and path of a Tambat URL; a query, fragment, credentials or a fixed-up spelling is the default', () => {
+    expect(parseTambatUrl('HTTPS://Tambat.Example/Path/')).toBe('https://tambat.example/Path');
+    expect(parseTambatUrl('https://tambat.example:8443/x/')).toBe('https://tambat.example:8443/x');
+    // A link resolves these against the page's own site; the URL parser alone accepts them.
+    expect(parseTambatUrl('https:tambat.example')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('https:/tambat.example')).toBe(DEFAULT_TAMBAT_URL);
+    // The look-up link appends its own query.
+    expect(parseTambatUrl('https://tambat.example/?ref=x')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('https://tambat.example/#x')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('https://user:pass@tambat.example')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('https://user@tambat.example')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('https://:pass@tambat.example')).toBe(DEFAULT_TAMBAT_URL);
+  });
 });
 
 /**

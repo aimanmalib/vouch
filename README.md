@@ -166,7 +166,7 @@ See [`.env.example`](.env.example). For a deployment:
 | `NEXT_PUBLIC_BCH_PROVIDER` | public | `auto` (default), `electrum`, `rest` |
 | `NEXT_PUBLIC_SLIDES_URL`, `NEXT_PUBLIC_REPO_URL`, `NEXT_PUBLIC_EMBER_ADDRESS` | public | banner links |
 | `NEXT_PUBLIC_TAMBAT_RELAYS` | public | comma-separated `wss://` relays the identity badges ask. Unset = five public relays (`src/lib/config.ts`). |
-| `NEXT_PUBLIC_TAMBAT_URL` | public | where a badge links for the full check. Must be `https://`; anything else (or unset) = `https://tambat.sasateguh.com`. |
+| `NEXT_PUBLIC_TAMBAT_URL` | public | where a badge links for the full check: an `https://` origin and path. Anything else (another scheme, a query, fragment or credentials) or unset = `https://tambat.sasateguh.com`. |
 | `DEMO_VERIFIER_MAINNET` | **server-only** | `1` lets the demo verifier sign mainnet pledges. Unset (default): it's chipnet-only, `/api/verifier` answers 403 for mainnet and the create form requires a friend or group there. |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | **server-only** | the wall registry (`libsql://vouch-wall-….turso.io` and a database token). Unset = the wall shows only the chipnet seeds and listing is off. Never `NEXT_PUBLIC_`. |
 | `WALL_IP_SALT` | **server-only** | optional salt for the hashed IPs in `list_attempts`. |
