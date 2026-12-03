@@ -9,6 +9,7 @@ import { RenderBoundary } from '@/components/RenderBoundary';
 import { formatBch, formatDateTime } from '@/lib/format';
 import { explorerAddr, networkLabel } from '@/lib/network';
 import { TxLink } from '@/components/TxLink';
+import { IdentityBadge, IdentityNote, useIdentities } from '@/components/IdentityBadge';
 
 const TAG = { active: 'In progress', kept: 'Refunded', paid: 'Paid to the beneficiary' } as const;
 
@@ -22,6 +23,9 @@ export function PublicPledge({ id }: { id: string }) {
   const [card, setCard] = useState<WallCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
+  // Identity badges, when the staker turned them on (the owner sees their own controls instead).
+  const identity = mine ? undefined : card?.identity;
+  const ids = useIdentities(identity ? [identity.staker, ...identity.verifiers] : []);
 
   useEffect(() => {
     let live = true;
@@ -118,7 +122,10 @@ export function PublicPledge({ id }: { id: string }) {
         <dl className="kv">
           <div className="kv-row">
             <dt>Staker</dt>
-            <dd className="addr">{card.stakerShort}</dd>
+            <dd>
+              <span className="addr">{card.stakerShort}</span>
+              {identity && <IdentityBadge address={identity.staker} identity={ids?.get(identity.staker)} />}
+            </dd>
           </div>
           <div className="kv-row">
             <dt>Stake</dt>
@@ -133,6 +140,9 @@ export function PublicPledge({ id }: { id: string }) {
                   Name given by the staker, not a verified identity.
                 </span>
               )}
+              {identity?.verifiers.map((a, i) => (
+                <IdentityBadge key={a} address={a} identity={ids?.get(a)} label={identity.verifiers.length > 1 ? `Verifier ${i + 1}` : undefined} />
+              ))}
             </dd>
           </div>
           <div className="kv-row">
@@ -183,6 +193,7 @@ export function PublicPledge({ id }: { id: string }) {
             <dd>{networkLabel(card.network)}</dd>
           </div>
         </dl>
+        {identity && <IdentityNote />}
         {card.endTxid && <TxLink txid={card.endTxid} network={card.network} label="End tx" />}
         {!card.endTxid && (
           <p className="footnote" style={{ marginTop: 12 }}>

@@ -20,6 +20,8 @@ import { useDemoVerifier } from '@/lib/useDemoVerifier';
 import { QuorumPanel } from './QuorumPanel';
 import { useNow } from '@/lib/useNow';
 import { listOnWall, canListHere, LIST_ELSEWHERE_COPY, updateListedDisplay } from '@/lib/wallActions';
+import { IdentityBadge, useIdentities } from '@/components/IdentityBadge';
+import { TAMBAT_URL } from '@/lib/config';
 
 type Chain = { kind: 'loading' } | { kind: 'error'; msg: string } | { kind: 'ok'; sats: bigint; height: number; at: number };
 type Phase = 'loading' | 'offline' | 'unfunded' | 'active' | 'expired' | 'closed';
@@ -137,7 +139,16 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
   const [wallErr, setWallErr] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState(pledge.verifierName ?? '');
   const [proofDraft, setProofDraft] = useState(pledge.proof ?? '');
+  const [identityDraft, setIdentityDraft] = useState(!!pledge.showIdentity);
   const [displayMsg, setDisplayMsg] = useState<string | null>(null);
+  // What the public page will check when identity badges are on: this pledge's staker and verifier keys (not the demo's).
+  const ownIdentity = {
+    staker: stakerP2pkhAddress(hexToBin(pledge.stakerPubkey), pledge.network),
+    verifiers: (quorum ? (pledge.verifiers ?? []).filter((v) => v.kind !== 'demo' && v.pubkey !== demo.pubkey).map((v) => v.pubkey) : isDemo ? [] : [pledge.verifierPubkey]).map((k) =>
+      stakerP2pkhAddress(hexToBin(k), pledge.network),
+    ),
+  };
+  const previewIds = useIdentities(identityDraft && pledge.listedAt && canListHere(pledge) ? [ownIdentity.staker, ...ownIdentity.verifiers] : []);
   async function listHere() {
     setWallBusy(true);
     setWallErr(null);
@@ -150,7 +161,7 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
     setWallBusy(true);
     setDisplayMsg(null);
     setWallErr(null);
-    const res = await updateListedDisplay(pledge, { verifierName: nameDraft.trim(), proof: proofDraft.trim() });
+    const res = await updateListedDisplay(pledge, { verifierName: nameDraft.trim(), proof: proofDraft.trim(), showIdentity: identityDraft });
     setWallBusy(false);
     if (!res.ok) setWallErr(res.error);
     else setDisplayMsg('Saved on the public page.');
@@ -629,6 +640,34 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
                   <label htmlFor={`proof-${pledge.id}`}>Proof the verifier can check</label>
                   <input id={`proof-${pledge.id}`} value={proofDraft} onChange={(e) => setProofDraft(e.target.value)} placeholder="https://… or a short note" data-testid="edit-proof" />
                 </div>
+                <label className="choice id-choice">
+                  <input type="checkbox" checked={identityDraft} onChange={(e) => setIdentityDraft(e.target.checked)} data-testid="edit-show-identity" />
+                  <span>
+                    <b>Show Nostr identity badges</b>
+                    <span className="choice-help">
+                      Visitors’ browsers check whether your key and your verifier’s are linked to Nostr keys with Tambat. This puts your full address and
+                      your verifier’s on the public page.
+                    </span>
+                  </span>
+                </label>
+                {identityDraft && (
+                  <div className="id-preview" data-testid="id-preview">
+                    <IdentityBadge address={ownIdentity.staker} identity={previewIds?.get(ownIdentity.staker)} label="You" />
+                    {ownIdentity.verifiers.map((a, i) => (
+                      <IdentityBadge key={a} address={a} identity={previewIds?.get(a)} label={ownIdentity.verifiers.length > 1 ? `Verifier ${i + 1}` : 'Verifier'} />
+                    ))}
+                    {previewIds?.get(ownIdentity.staker)?.state === 'not_linked' && (
+                      <p className="hint" data-testid="id-link-hint">
+                        To show your badge, link <span className="addr">{stakerP2pkhAddress(hexToBin(pledge.stakerPubkey), 'mainnet')}</span> (the address of the key this
+                        pledge uses) to your Nostr key at{' '}
+                        <a href={TAMBAT_URL} target="_blank" rel="noreferrer">
+                          Tambat
+                        </a>
+                        .
+                      </p>
+                    )}
+                  </div>
+                )}
                 <button className="btn btn-primary" type="button" disabled={wallBusy} onClick={() => void saveDisplay()} data-testid="save-display">
                   {wallBusy ? 'Saving…' : 'Save on the public page'}
                 </button>
