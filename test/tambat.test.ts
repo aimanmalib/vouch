@@ -232,7 +232,7 @@ describe('on-chain proofs', () => {
 });
 
 describe('the quick check before an event’s own signature', () => {
-  it('stops at the first signed message that checks out: one recovery, however many claims and proofs', () => {
+  it('the first signed message for the address decides: one recovery, however many claims and proofs', () => {
     const bch = bchKey(20);
     const nostr = nostrKey(20);
     const sig = signMessage(bch.priv, verificationText(npubEncode(nostr.pk)));
@@ -242,6 +242,12 @@ describe('the quick check before an event’s own signature', () => {
     const spy = vi.spyOn(secp256k1, 'recoverPublicKeyCompressed');
     try {
       expect(targetClaim(e, bch.payload)).toBe('message');
+      expect(spy).toHaveBeenCalledTimes(1);
+      // A first signature that fails decides too: every proof must pass, so the event can't be a link for this key.
+      const other = signMessage(bchKey(21).priv, verificationText(npubEncode(nostr.pk)));
+      const e2 = { ...link(nostr.sk, [['i', `bch:${bch.address}`, `${other}|${sig}`]]), sig: 'ab'.repeat(64) };
+      spy.mockClear();
+      expect(targetClaim(e2, bch.payload)).toBeNull();
       expect(spy).toHaveBeenCalledTimes(1);
     } finally {
       spy.mockRestore();

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { Identity } from '@/lib/tambatLookup';
 import { shortNpub } from '@/lib/format';
 import { tambatLookupUrl } from '@/lib/config';
+import { mainnetSpelling } from '@/lib/network';
 
 const CACHE_MS = 60_000;
 const cache = new Map<string, { at: number; value: Promise<Map<string, Identity>> }>();
@@ -94,7 +95,7 @@ export function IdentityBadge({ address, identity, label }: { address: string; i
         {lead}
         <span className="id-muted">
           Couldn’t fully check this key’s Nostr link just now.{' '}
-          <a href={tambatLookupUrl(address)} target="_blank" rel="noreferrer">
+          <a href={tambatLookupUrl(mainnetSpelling(address))} target="_blank" rel="noreferrer">
             Check it on Tambat
           </a>
         </span>

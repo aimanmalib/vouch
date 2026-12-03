@@ -1,15 +1,16 @@
 // Find Tambat links for BCH addresses on Nostr relays and check them in this browser (src/lib/tambat.ts holds the checks).
 // Three relay rounds for any number of addresses: the events that claim them (`#i`), the newest event of each author who
 // claimed one (a newer event without the claim revokes it), and those authors' profiles (a name is shown only for a key
-// that passes), asked for while any on-chain proofs are read. Proof transactions come from the chain through a provider
-// of their own (Electrum, else the /api/chain proxy); a chain server can't forge one, because every transaction is
-// checked against its txid and run through the BCH virtual machine.
+// that passes), asked for while any on-chain proofs are read. Proof transactions come from the chain through a mainnet
+// provider of their own (Electrum, else the /api/chain proxy); a chain server can't forge one, because every transaction
+// is checked against its txid and the proof transaction is run through the BCH virtual machine.
 //
 // Relays can send anything, and anyone can publish events that name an address. Nothing a relay sends can make a key
 // show as linked when it isn't: each relay is asked on its own (so one relay's answer can't stand in for another's),
 // events are checked here and only the ones that matter, and each author's events are looked at apart from everyone
-// else's. A look-up that had to stop short never says "not linked", and says "linked" only for a link it checked to the
-// end, with that author's newest events read in full.
+// else's. A look-up that had to stop short (a full page, more than it checks, no relay finishing in time) never says
+// "not linked", and says "linked" only for a link it checked to the end against the newest events the answering relays
+// hold. What relays leave out is another matter: a revocation that none of them returns isn't seen.
 import { AbstractSimplePool, type SubCloser } from 'nostr-tools/abstract-pool';
 import type { Filter } from 'nostr-tools/filter';
 import { binToHex, decodeTransaction, hashTransaction, hexToBin } from '@bitauth/libauth';
@@ -39,21 +40,25 @@ import {
 export type Identity =
   /** The key behind this address signed for this Nostr key, and the link is still the key's newest. */
   | { state: 'linked'; npub: string; pubkey: string; name?: string; proof: 'message' | 'tx' }
-  /** Couldn't be checked to the end (a proof transaction wasn't read, or relays sent more than a look-up checks). */
+  /**
+   * Couldn't be checked to the end: a proof transaction wasn't read, relays sent more than a look-up checks, or no relay
+   * finished answering in time.
+   */
   | { state: 'unchecked' }
   | { state: 'not_linked' }
-  /** No relay answered, so nothing was checked either way. */
+  /** No relay could be reached, so nothing was checked either way. */
   | { state: 'unreachable' };
 
 /**
- * Asks relays for events matching `filter`. Must not reject: resolves with what arrived, how many relays answered, and
- * `full` when some relay sent as many events as the filter's limit (so it may have left some out).
+ * Asks relays for events matching `filter`. Must not reject: resolves with what arrived, how many relays were reached,
+ * how many of them finished answering in time (`answered`; left out, every relay reached counts), and `full` when some
+ * relay sent as many events as the filter's limit (so it may have left some out).
  */
-export type RelayQuery = (filter: Filter) => Promise<{ events: unknown[]; reached: number; full?: boolean }>;
+export type RelayQuery = (filter: Filter) => Promise<{ events: unknown[]; reached: number; answered?: number; full?: boolean }>;
 /** Raw hex of a mainnet transaction, or null when it can't be read. Must not reject. */
 export type TxReader = (txid: string) => Promise<string | null>;
 
-// Bounds on the work relays can cause. Past any of them the answer is "unchecked".
+// Bounds on the work relays can cause. Past any of them the answer is never "not linked".
 /** Claim checks in the first round (each at most one BCH signature recovery, see `targetClaim`). */
 export const MAX_CHECKS = 2000;
 /** Authors followed for one address: a key is in a handful of genuine links, the rest is relay spam. */
@@ -62,31 +67,51 @@ export const MAX_AUTHORS_PER_ADDRESS = 10;
 export const MAX_PROOF_TXS = 6;
 export const MAX_TXS_PER_EVENT = 2;
 
+interface RelayAnswer {
+  events: unknown[];
+  /** The relay sent as many events as the filter's limit, so it may have left some out. */
+  full: boolean;
+  /** The relay said it had sent everything it holds (EOSE) in time. */
+  answered: boolean;
+}
+
 /**
  * One relay's answer to `filter`, in arrival order. Stops at the filter's limit and says so (`full`): a relay that hits
- * its own limit may have left events out, and nothing more than the limit is kept.
+ * its own limit may have left events out, and nothing more than the limit is kept. A relay that connects but doesn't say
+ * it's done (EOSE) within `timeoutMs` hasn't `answered`: nostr-tools ends a subscription that ran out of time the same
+ * way as one the relay finished, so the wait is timed here, ahead of the pool's own.
  */
-function askRelay(pool: AbstractSimplePool, relay: string, filter: Filter, timeoutMs: number): Promise<{ events: unknown[]; full: boolean }> {
+async function askRelay(pool: AbstractSimplePool, relay: string, filter: Filter, timeoutMs: number): Promise<RelayAnswer> {
   const cap = filter.limit ?? Number.POSITIVE_INFINITY;
+  try {
+    await pool.ensureRelay(relay, { connectionTimeout: timeoutMs });
+  } catch {
+    return { events: [], full: false, answered: false };
+  }
   return new Promise((resolve) => {
     const events: unknown[] = [];
-    const sub: { closer?: SubCloser } = {};
+    const sub: { closer?: SubCloser; deadline?: ReturnType<typeof setTimeout> } = {};
     let done = false;
-    const finish = () => {
+    const finish = (answered: boolean) => {
       if (done) return;
       done = true;
+      clearTimeout(sub.deadline);
       // Closing waits for the subscription to have opened; if that failed (the relay went away), there is nothing to close.
       Promise.resolve(sub.closer?.close()).catch(() => {});
-      resolve({ events, full: events.length >= cap });
+      resolve({ events, full: events.length >= cap, answered });
     };
-    sub.closer = pool.subscribeEose([relay], filter, {
-      maxWait: timeoutMs,
+    sub.deadline = setTimeout(() => finish(false), timeoutMs);
+    sub.closer = pool.subscribe([relay], filter, {
+      // Later than `deadline`, so an end of stored events before it came from the relay itself.
+      maxWait: timeoutMs + 1000,
       onevent: (e) => {
         if (done) return;
         events.push(e);
-        if (events.length >= cap) finish();
+        if (events.length >= cap) finish(true);
       },
-      onclose: finish,
+      oneose: () => finish(true),
+      // Closed before saying it was done: refused, or the connection went away.
+      onclose: () => finish(false),
     });
   });
 }
@@ -106,8 +131,15 @@ export function relayPool(relays: string[] = TAMBAT_RELAYS, timeoutMs = 4000, so
   });
   return {
     query: async (filter) => {
-      const answers = await Promise.all(relays.map((r) => askRelay(pool, r, filter, timeoutMs).catch(() => ({ events: [] as unknown[], full: false }))));
-      return { events: answers.flatMap((a) => a.events), reached: reached.size, full: answers.some((a) => a.full) };
+      const answers = await Promise.all(
+        relays.map((r) => askRelay(pool, r, filter, timeoutMs).catch((): RelayAnswer => ({ events: [], full: false, answered: false }))),
+      );
+      return {
+        events: answers.flatMap((a) => a.events),
+        reached: reached.size,
+        answered: answers.filter((a) => a.answered).length,
+        full: answers.some((a) => a.full),
+      };
     },
     close: () => pool.destroy(),
   };
@@ -156,7 +188,8 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.e
 
 /**
  * Identity of each address (any network; P2PKH only), checked in this browser. Keys are the addresses as given.
- * Never rejects: a failed relay round reads as no events, and no relay answering at all gives `unreachable`.
+ * Never rejects: a failed relay round reads as no events, no relay reached at all gives `unreachable`, and relays that
+ * never finish answering give `unchecked`.
  */
 export async function lookupIdentities(addresses: string[], deps: { query: RelayQuery; readTx: TxReader }): Promise<Map<string, Identity>> {
   const out = new Map<string, Identity>();
@@ -184,8 +217,9 @@ export async function lookupIdentities(addresses: string[], deps: { query: Relay
   const candidates = new Map<string, Array<{ e: Event; tx: boolean }>>([...targets.keys()].map((a) => [a, []]));
   const seen = new Set<string>();
   let checks = 0;
-  // A relay that sent a full page may have left the real link out: then "not linked" can't be said.
-  let stoppedShort = !!found.full;
+  // A relay that sent a full page may have left the real link out, and so may relays that never finished answering: then
+  // "not linked" can't be said. (When some relays finish, their answer stands, so one slow relay doesn't hold back the rest.)
+  let stoppedShort = !!found.full || (found.answered ?? found.reached) === 0;
   for (const e of found.events) {
     if (!isEventShape(e) || e.kind !== LINK_KIND || seen.has(`${e.id}:${e.sig}`)) continue;
     seen.add(`${e.id}:${e.sig}`);
@@ -218,8 +252,9 @@ export async function lookupIdentities(addresses: string[], deps: { query: Relay
     ? await deps.query({ kinds: [LINK_KIND], authors: claimants, limit: claimants.length * MAX_EVENTS_PER_AUTHOR })
     : { events: [], reached: found.reached };
   // A relay keeps only an author's newest kind 10011 event, so a full page here means something unusual: a revocation
-  // may be among what was left out, so no link from this round is called "linked".
-  const revocationsCut = !!latest.full;
+  // may be among what was left out, so no link from this round is called "linked". The same goes when no relay finished
+  // answering this round.
+  const revocationsCut = !!latest.full || (latest.answered ?? latest.reached) === 0;
   const byAuthor = new Map<string, unknown[]>(claimants.map((pk) => [pk, []]));
   for (const e of [...[...candidates.values()].flat().map((c) => c.e), ...latest.events]) {
     const pk = (e as { pubkey?: unknown } | null)?.pubkey;

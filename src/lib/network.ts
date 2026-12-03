@@ -1,5 +1,5 @@
 // Network selection + address/network checks. Pure helpers (no React), shared by client, server and tests.
-import { decodeCashAddress, decodeCashAddressFormatWithoutPrefix } from '@bitauth/libauth';
+import { decodeCashAddress, decodeCashAddressFormatWithoutPrefix, encodeCashAddress } from '@bitauth/libauth';
 import type { BchNetwork } from './providers';
 
 export type { BchNetwork } from './providers';
@@ -30,6 +30,15 @@ const EXPLORER: Record<BchNetwork, string> = {
 };
 export const explorerTx = (n: BchNetwork, txid: string) => `${EXPLORER[n]}/tx/${txid}`;
 export const explorerAddr = (n: BchNetwork, address: string) => `${EXPLORER[n]}/address/${address}`;
+
+/**
+ * The same key's address with the mainnet prefix (a chipnet address with the same hash belongs to the same key). Tambat
+ * links name mainnet addresses, so a look-up there needs this spelling. Anything that isn't a CashAddress comes back as is.
+ */
+export function mainnetSpelling(address: string): string {
+  const d = decodeCashAddress(address.trim().toLowerCase());
+  return typeof d === 'string' ? address : encodeCashAddress({ prefix: 'bitcoincash', type: d.type, payload: d.payload }).address;
+}
 
 const PREFIX_NETWORK: Record<string, BchNetwork> = { bitcoincash: 'mainnet', bchtest: 'chipnet' };
 

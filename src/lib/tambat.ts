@@ -9,7 +9,8 @@
 // Relays and chain servers are untrusted, so everything they return is checked here again: the event id and BIP-340
 // signature, that it is the author's newest kind 10011 event (a newer one without the claim is how a link is revoked),
 // every claim's proof, and that the BCH key and the Nostr key are different keys. A link counts only when every claim
-// in that event passes, the rule Tambat's own verifier uses, so a badge here never disagrees with a look-up there.
+// in that event passes, as in Tambat's own verifier. Tambat's look-up also reads links committed or revoked on chain,
+// which these checks don't, and Tambat has no caps on claims and proofs; the README's Known limits list both.
 import {
   base64ToBin,
   bigIntToCompactUint,
@@ -327,10 +328,11 @@ export function checkClaims(event: Event, txs: Record<string, TxEvidence> = {}):
 }
 
 /**
- * A quick look at the claim for `target` alone (the event's own signature isn't checked here): 'message' as soon as one
- * signed message for it checks out, 'tx' when it rests on a transaction not read yet, null when it can't be a link for
- * this key. At most one BCH signature recovery, so relay spam that names an address costs little; `checkClaims` checks
- * every claim and proof of the author's newest event afterwards.
+ * A quick look at the claim for `target` alone (the event's own signature isn't checked here). The first signed message
+ * for it decides, since every proof must pass: 'message' when it checks out, null when it doesn't. Otherwise 'tx' when
+ * the claim rests on a transaction not read yet, or null when it can't be a link for this key. At most one BCH
+ * signature recovery, so relay spam that names an address costs little; `checkClaims` checks every claim and proof of
+ * the author's newest event afterwards.
  */
 export function targetClaim(event: Event, target: Uint8Array): 'message' | 'tx' | null {
   let form: 'message' | 'tx' | null = null;

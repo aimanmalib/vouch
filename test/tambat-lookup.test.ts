@@ -70,7 +70,7 @@ describe('lookupIdentities', () => {
     expect(other.get(a.address)).not.toHaveProperty('name');
   });
 
-  it('says unreachable, not "not linked", when no relay answers', async () => {
+  it('says unreachable, not "not linked", when no relay can be reached', async () => {
     const { query, asked } = relays([P.event], 0);
     const ids = await lookupIdentities([P.address, STRANGER], { query, readTx: noChain });
     expect([...ids.values()]).toEqual([{ state: 'unreachable' }, { state: 'unreachable' }]);
@@ -267,8 +267,15 @@ describe('config', () => {
   });
 });
 
-/** WebSocket stand-ins for relays: each REQ is answered from `answer(url, filter)` (up to the filter's limit), then EOSE, after `delay(url)` ms. */
-function fakeRelaySockets(answer: (url: string, filter: Filter) => unknown[], delay: (url: string) => number) {
+/**
+ * WebSocket stand-ins for relays: each REQ is answered from `answer(url, filter)` (up to the filter's limit), then EOSE,
+ * after `delay(url)` ms. A relay that is `silent` for a filter accepts the REQ and never answers it.
+ */
+function fakeRelaySockets(
+  answer: (url: string, filter: Filter) => unknown[],
+  delay: (url: string) => number,
+  silent: (url: string, filter: Filter) => boolean = () => false,
+) {
   class FakeSocket {
     static CONNECTING = 0;
     static OPEN = 1;
@@ -289,6 +296,7 @@ function fakeRelaySockets(answer: (url: string, filter: Filter) => unknown[], de
       const msg = JSON.parse(raw) as [string, string, Filter];
       if (msg[0] !== 'REQ') return;
       const [, sub, filter] = msg;
+      if (silent(this.url, filter)) return;
       const events = answer(this.url, filter).slice(0, filter.limit ?? Number.POSITIVE_INFINITY);
       setTimeout(() => {
         for (const e of events) this.onmessage?.({ data: JSON.stringify(['EVENT', sub, e]) });
@@ -335,5 +343,35 @@ describe('relayPool: one relay can’t stand in for another', () => {
     const junk = Array.from({ length: 600 }, (_, i) => ({ ...k.event, id: (i + 1).toString(16).padStart(64, '0'), sig: 'ab'.repeat(64) }));
     const ids = await run((hostile, f) => (f['#i'] ? (hostile ? junk : []) : []), k.address);
     expect(ids).toEqual({ state: 'unchecked' });
+  });
+});
+
+describe('relayPool: a relay that doesn’t finish answering', () => {
+  const A = 'wss://a.example';
+  const B = 'wss://b.example';
+  const run = async (answer: (url: string, filter: Filter) => unknown[], silent: (url: string, filter: Filter) => boolean, address: string) => {
+    const pool = relayPool([A, B], 300, fakeRelaySockets(answer, () => 5, silent));
+    try {
+      return (await lookupIdentities([address], { query: pool.query, readTx: noChain })).get(address);
+    } finally {
+      pool.close();
+    }
+  };
+
+  it('relays that connect but never finish the first round: unchecked, not "no link"', async () => {
+    const k = ownLink(17);
+    expect(await run(() => [k.event], () => true, k.address)).toEqual({ state: 'unchecked' });
+  });
+
+  it('no relay finishing the authors round: no "linked", since a revocation may be among what wasn’t sent', async () => {
+    const k = ownLink(18);
+    const ids = await run((_, f) => (f.kinds?.[0] === 10011 ? [k.event] : []), (_, f) => !!f.authors, k.address);
+    expect(ids).toEqual({ state: 'unchecked' });
+  });
+
+  it('one relay that never answers doesn’t hold back another’s answer', async () => {
+    const k = ownLink(19);
+    const ids = await run((_, f) => (f.kinds?.[0] === 10011 ? [k.event] : []), (url) => url === A, k.address);
+    expect(ids).toMatchObject({ state: 'linked', pubkey: getPublicKey(k.sk) });
   });
 });
