@@ -2,13 +2,17 @@
 // Identity badges: is the staker's key on this pledge linked to a Nostr key with Tambat (NIP-39)? Checked in this
 // browser (src/lib/tambatLookup.ts); the link opens Tambat's step-by-step check of the same link (a third-party site).
 import { useEffect, useState } from 'react';
-import type { Identity } from '@/lib/tambatLookup';
+import type { Identity, RelayQuery } from '@/lib/tambatLookup';
+import { sharedRunner } from '@/lib/sharedPool';
 import { shortNpub } from '@/lib/format';
-import { TAMBAT_HOST, tambatLookupUrl } from '@/lib/config';
+import { TAMBAT_HOST, TAMBAT_RELAYS_TEXT, tambatLookupUrl } from '@/lib/config';
 import { mainnetSpelling } from '@/lib/network';
 
 const CACHE_MS = 60_000;
 const cache = new Map<string, { at: number; value: Promise<Map<string, Identity>> }>();
+/** Look-ups running at once. They share one relay pool, so a wall of cards opens one connection to each relay. */
+const MAX_LOOKUPS = 4;
+let runLookup: (<T>(task: (relays: { query: RelayQuery }) => Promise<T>) => Promise<T>) | null = null;
 
 /**
  * One look-up per set of addresses, shared by every badge that asks within a minute. The checking code is loaded only
@@ -19,13 +23,9 @@ function lookupCached(addresses: string[]): Promise<Map<string, Identity>> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
   const value = import('@/lib/tambatLookup')
-    .then(async ({ chainTxReader, lookupIdentities, relayPool }) => {
-      const relays = relayPool();
-      try {
-        return await lookupIdentities(addresses, { query: relays.query, readTx: chainTxReader });
-      } finally {
-        relays.close();
-      }
+    .then(({ chainTxReader, lookupIdentities, relayPool }) => {
+      runLookup ??= sharedRunner(() => relayPool(), MAX_LOOKUPS);
+      return runLookup((relays) => lookupIdentities(addresses, { query: relays.query, readTx: chainTxReader }));
     })
     .catch(() => new Map<string, Identity>(addresses.map((a) => [a, { state: 'unreachable' }])));
   cache.set(key, { at: Date.now(), value });
@@ -47,6 +47,33 @@ export function useIdentities(addresses: readonly string[]): Map<string, Identit
     };
   }, [key]);
   return result?.key === key ? result.map : null;
+}
+
+const NONE: ReadonlyMap<string, Identity> = new Map();
+
+/**
+ * The identity of each address, each looked up on its own, as its pledge page does: one address's relay spam or proof
+ * transactions can't use up another's bounds. They start in the order given, MAX_LOOKUPS at a time; an address is missing
+ * from the map until its own look-up is done.
+ */
+export function useIdentitiesEach(addresses: readonly string[]): ReadonlyMap<string, Identity> {
+  const key = [...new Set(addresses)].join(',');
+  const [found, setFound] = useState<{ key: string; map: ReadonlyMap<string, Identity> }>({ key: '', map: NONE });
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    for (const a of key.split(',')) {
+      void lookupCached([a]).then((map) => {
+        if (!live) return;
+        const identity = map.get(a) ?? { state: 'unreachable' as const };
+        setFound((prev) => ({ key, map: new Map(prev.key === key ? prev.map : NONE).set(a, identity) }));
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return found.key === key ? found.map : NONE;
 }
 
 /**
@@ -139,18 +166,18 @@ export function IdentityNote({ wall = false }: { wall?: boolean }) {
     return (
       <p className="footnote id-note" data-testid="id-note">
         Tambat links (NIP-39) are checked in your browser: a link means the staker’s key signed for that Nostr key. This
-        page connects to the default public Nostr relays, which see your IP and the addresses being looked up. A link
-        proven on chain is read from a public BCH server, which also sees your IP. A pledge’s own page shows the full
-        badge, which links to {TAMBAT_HOST}, a third-party site.
+        page connects to {TAMBAT_RELAYS_TEXT}, which see your IP and the addresses being looked up. A link proven on chain
+        is read from a public BCH server, which also sees your IP. A pledge’s own page shows the full badge, which links to{' '}
+        {TAMBAT_HOST}, a third-party site.
       </p>
     );
   }
   return (
     <p className="footnote id-note" data-testid="id-note">
       Tambat links (NIP-39) are checked in your browser: a link means the staker’s key signed for that Nostr key. Profile
-      names are chosen by their owners. This page connects to the default public Nostr relays, which see your IP and the
-      address being looked up. A link proven on chain is read from a public BCH server, which also sees your IP. Badge
-      links go to {TAMBAT_HOST}, a third-party site.
+      names are chosen by their owners. This page connects to {TAMBAT_RELAYS_TEXT}, which see your IP and the address
+      being looked up. A link proven on chain is read from a public BCH server, which also sees your IP. Badge links go
+      to {TAMBAT_HOST}, a third-party site.
     </p>
   );
 }

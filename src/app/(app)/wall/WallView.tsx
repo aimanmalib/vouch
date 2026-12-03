@@ -9,7 +9,7 @@ import { networkLabel, NETWORKS, type BchNetwork } from '@/lib/network';
 import { WALL_BADGES_MAX, type WallCard, type WallState } from '@/lib/wall';
 import { StatsStrip } from '@/components/StatsStrip';
 import { SealSymbols } from '@/components/SealSymbols';
-import { IdentityNote, useIdentities } from '@/components/IdentityBadge';
+import { IdentityNote, useIdentitiesEach } from '@/components/IdentityBadge';
 import { WallCardView } from './WallCard';
 import { TvlChart } from '@/components/TvlChart';
 
@@ -33,7 +33,7 @@ export function WallView() {
   const count = (f: Filter) => (f === 'all' ? cards.length : cards.filter((c) => c.state === f).length);
   const visible = filter === 'all' ? cards : cards.filter((c) => c.state === filter);
   // Identity badges: a card only says that its staker turned them on, and the addresses come from a read that isn't
-  // cached. The wall checks the newest WALL_BADGES_MAX such cards in one look-up, whatever the filter.
+  // cached. The wall checks the newest WALL_BADGES_MAX such cards whatever the filter, each with a look-up of its own.
   const flagged = cards.filter((c) => c.showIdentity).slice(0, WALL_BADGES_MAX);
   const idAddresses = useWallIdentities(error ? null : data);
   const checked = new Map<string, string>();
@@ -41,10 +41,10 @@ export function WallView() {
     const address = idAddresses?.get(c.pledgeId);
     if (address) checked.set(c.pledgeId, address);
   }
-  const ids = useIdentities([...checked.values()]);
+  const ids = useIdentitiesEach([...checked.values()]);
   const badgeFor = (c: WallCard) => {
     const address = checked.get(c.pledgeId);
-    if (address) return { identity: ids?.get(address) };
+    if (address) return { identity: ids.get(address) };
     // While the addresses load, the cards the wall will check keep the line's place.
     return !idAddresses && flagged.includes(c) ? { identity: null } : undefined;
   };

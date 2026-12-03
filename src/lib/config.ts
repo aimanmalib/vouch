@@ -32,13 +32,19 @@ export function parseRelays(list: string | undefined): string[] {
 }
 
 export const TAMBAT_RELAYS = parseRelays(process.env.NEXT_PUBLIC_TAMBAT_RELAYS);
+/** How the text names the relays a visitor's browser connects to: the defaults, or the ones this deployment set. */
+export function relaysText(relays: readonly string[]): string {
+  return relays.join() === DEFAULT_TAMBAT_RELAYS.join() ? 'the default public Nostr relays' : 'the Nostr relays this site is set to use';
+}
+export const TAMBAT_RELAYS_TEXT = relaysText(TAMBAT_RELAYS);
 
 export const DEFAULT_TAMBAT_URL = 'https://tambat.sasateguh.com';
 
 /**
- * The origin and path of an https:// URL, with no trailing slash. Anything else is the default: another scheme (http,
- * javascript), a query, fragment or credentials (the look-up link adds its own query), or a spelling the URL parser only
- * accepts by fixing it up, such as `https:tambat.example`, which a link on this site would resolve against the site itself.
+ * The origin and path of a URL written with `https://`, rebuilt from the parsed URL (never the raw value), with no trailing
+ * slash. Anything else is the default: another scheme (http, javascript), a query, fragment or credentials (the look-up
+ * link adds its own query), or a value that doesn't start with `https://`, such as `https:tambat.example`, which the parser
+ * accepts but is most likely a typo.
  */
 export function parseTambatUrl(raw: string | undefined): string {
   const s = (raw ?? '').trim();

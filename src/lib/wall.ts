@@ -16,9 +16,9 @@ export const PROOF_MAX = 500;
 /** Each staker key can hold this many active listings at once. */
 export const MAX_ACTIVE_PER_STAKER = 5;
 /**
- * The wall checks identity badges for at most this many listed pledges (the newest with badges on). One look-up covers
- * them all and its bounds on relay spam are shared between their addresses, so the more it covers, the less spam it
- * takes to leave every badge unchecked. The others show theirs on their own page.
+ * The wall checks identity badges for at most this many listed pledges (the newest with badges on), each with a look-up
+ * of its own in the visitor's browser, so this bounds the relay traffic one view of the wall can cause. The others show
+ * theirs on their own page.
  */
 export const WALL_BADGES_MAX = 20;
 

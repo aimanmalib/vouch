@@ -8,7 +8,7 @@ import type { Filter } from 'nostr-tools/filter';
 import { binToBase64, CashAddressType, encodeCashAddress, flattenBinArray, hash160, secp256k1 } from '@bitauth/libauth';
 import { lookupIdentities, readEvidence, relayPool, MAX_AUTHORS_PER_ADDRESS, MAX_CHECKS, type RelayQuery, type TxReader } from '@/lib/tambatLookup';
 import { MAX_EVENTS_PER_AUTHOR } from '@/lib/tambat';
-import { parseRelays, parseTambatUrl, DEFAULT_TAMBAT_RELAYS, DEFAULT_TAMBAT_URL, tambatLookupUrl } from '@/lib/config';
+import { parseRelays, parseTambatUrl, relaysText, DEFAULT_TAMBAT_RELAYS, DEFAULT_TAMBAT_URL, tambatLookupUrl } from '@/lib/config';
 import { mainnetP2pkh, messageHash, verificationText } from '@/lib/tambat';
 
 const V = JSON.parse(readFileSync(new URL('./fixtures/tambat-links.json', import.meta.url), 'utf8'));
@@ -277,6 +277,13 @@ describe('config', () => {
     expect(parseTambatUrl('https://tambat.example/')).toBe('https://tambat.example');
     expect(parseTambatUrl(' https://tambat.example/path/ ')).toBe('https://tambat.example/path');
     expect(parseTambatUrl(DEFAULT_TAMBAT_URL)).toBe(DEFAULT_TAMBAT_URL);
+  });
+
+  it('names the relays as the defaults only when they are the defaults', () => {
+    expect(relaysText(DEFAULT_TAMBAT_RELAYS)).toBe('the default public Nostr relays');
+    expect(relaysText(parseRelays(undefined))).toBe('the default public Nostr relays');
+    expect(relaysText(parseRelays('wss://relay.example'))).toBe('the Nostr relays this site is set to use');
+    expect(relaysText(DEFAULT_TAMBAT_RELAYS.slice(1))).toBe('the Nostr relays this site is set to use');
   });
 
   it('keeps only the origin and path of a Tambat URL; a query, fragment, credentials or a fixed-up spelling is the default', () => {
