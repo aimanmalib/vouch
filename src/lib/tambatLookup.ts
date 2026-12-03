@@ -11,7 +11,8 @@
 // else's. A look-up that had to stop short (a full page, more than it checks, no relay finishing in time) never says
 // "not linked", and says "linked" only for a link it checked to the end against the newest events the answering relays
 // hold. What relays leave out is another matter: a revocation that none of them returns isn't seen.
-import { AbstractSimplePool, type SubCloser } from 'nostr-tools/abstract-pool';
+import { AbstractSimplePool } from 'nostr-tools/abstract-pool';
+import type { AbstractRelay, Subscription } from 'nostr-tools/abstract-relay';
 import type { Filter } from 'nostr-tools/filter';
 import { binToHex, decodeTransaction, hashTransaction, hexToBin } from '@bitauth/libauth';
 import type { NetworkProvider } from 'cashscript';
@@ -102,42 +103,51 @@ interface RelayAnswer {
 
 /**
  * One relay's answer to `filter`, in arrival order. Stops at the filter's limit and says so (`full`): a relay that hits
- * its own limit may have left events out, and nothing more than the limit is kept. A relay that connects but doesn't say
- * it's done (EOSE) within `timeoutMs` hasn't `answered`: nostr-tools ends a subscription that ran out of time the same
- * way as one the relay finished, so the wait is timed here, ahead of the pool's own.
+ * its own limit may have left events out, and nothing more than the limit is kept. A relay hasn't `answered` when it
+ * doesn't say it's done (EOSE) within `timeoutMs`, refuses the request (CLOSED), or drops the connection first. The
+ * request goes to the relay itself, not through the pool's subscribe: the pool reports a refusal or a dropped connection
+ * as an end of stored events too (and one that ran out of time), which would count a relay that never answered.
  */
 async function askRelay(pool: AbstractSimplePool, relay: string, filter: Filter, timeoutMs: number): Promise<RelayAnswer> {
   const cap = filter.limit ?? Number.POSITIVE_INFINITY;
+  let conn: AbstractRelay;
   try {
-    await pool.ensureRelay(relay, { connectionTimeout: timeoutMs });
+    conn = await pool.ensureRelay(relay, { connectionTimeout: timeoutMs });
   } catch {
     return { events: [], full: false, answered: false, connected: false };
   }
   return new Promise((resolve) => {
     const events: unknown[] = [];
-    const sub: { closer?: SubCloser; deadline?: ReturnType<typeof setTimeout> } = {};
+    let sub: Subscription | undefined;
+    let ended = false; // the relay, or the connection going away, closed the subscription
     let done = false;
     const finish = (answered: boolean) => {
       if (done) return;
       done = true;
-      clearTimeout(sub.deadline);
-      // Closing waits for the subscription to have opened; if that failed (the relay went away), there is nothing to close.
-      Promise.resolve(sub.closer?.close()).catch(() => {});
+      clearTimeout(deadline);
+      if (sub && !ended) sub.close();
       resolve({ events, full: events.length >= cap, answered, connected: true });
     };
-    sub.deadline = setTimeout(() => finish(false), timeoutMs);
-    sub.closer = pool.subscribe([relay], filter, {
-      // Later than `deadline`, so an end of stored events before it came from the relay itself.
-      maxWait: timeoutMs + 1000,
-      onevent: (e) => {
-        if (done) return;
-        events.push(e);
-        if (events.length >= cap) finish(true);
-      },
-      oneose: () => finish(true),
-      // Closed before saying it was done: refused, or the connection went away.
-      onclose: () => finish(false),
-    });
+    const deadline = setTimeout(() => finish(false), timeoutMs);
+    try {
+      sub = conn.subscribe([filter], {
+        // Later than `deadline`, so an end of stored events before it came from the relay itself.
+        eoseTimeout: timeoutMs + 1000,
+        onevent: (e) => {
+          if (done) return;
+          events.push(e);
+          if (events.length >= cap) finish(true);
+        },
+        oneose: () => finish(true),
+        // Closed before saying it was done: refused, or the connection went away.
+        onclose: () => {
+          ended = true;
+          finish(false);
+        },
+      });
+    } catch {
+      finish(false); // the connection went away between connecting and asking
+    }
   });
 }
 

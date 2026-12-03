@@ -540,3 +540,76 @@ describe('relayPool: shared by look-ups', () => {
     }
   });
 });
+
+describe('relayPool: a relay that refuses or drops hasn’t answered', () => {
+  /** Relays scripted per REQ: some events, then EOSE, a CLOSED reply, a dropped connection, or nothing. */
+  function scriptedSockets(script: (url: string, filter: Filter) => { events?: unknown[]; then: 'eose' | 'closed' | 'drop' | 'silent' }) {
+    class ScriptSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onclose: ((ev: unknown) => void) | null = null;
+      onerror: ((ev?: unknown) => void) | null = null;
+      constructor(public url: string) {
+        setTimeout(() => {
+          this.readyState = 1;
+          this.onopen?.();
+        }, 1);
+      }
+      send(raw: string) {
+        const msg = JSON.parse(raw) as [string, string, Filter];
+        if (msg[0] !== 'REQ') return;
+        const [, sub, filter] = msg;
+        const s = script(this.url, filter);
+        setTimeout(() => {
+          for (const e of (s.events ?? []).slice(0, filter.limit ?? Number.POSITIVE_INFINITY)) this.onmessage?.({ data: JSON.stringify(['EVENT', sub, e]) });
+          if (s.then === 'eose') this.onmessage?.({ data: JSON.stringify(['EOSE', sub]) });
+          if (s.then === 'closed') this.onmessage?.({ data: JSON.stringify(['CLOSED', sub, 'rate-limited: slow down']) });
+          if (s.then === 'drop') {
+            this.readyState = 3;
+            this.onclose?.({ code: 1006, reason: '' });
+          }
+        }, 5);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    return ScriptSocket as unknown as typeof WebSocket;
+  }
+  const A = 'wss://a.example';
+  const B = 'wss://b.example';
+  const run = async (socket: typeof WebSocket, address: string) => {
+    const pool = relayPool([A, B], 300, socket);
+    try {
+      return (await lookupIdentities([address], { query: pool.query, readTx: noChain })).get(address);
+    } finally {
+      pool.close();
+    }
+  };
+
+  it('relays that refuse the request (CLOSED): unchecked, not "no link"', async () => {
+    const k = ownLink(40);
+    expect(await run(scriptedSockets(() => ({ then: 'closed' })), k.address)).toEqual({ state: 'unchecked' });
+  });
+
+  it('one relay refusing and the other never finishing: unchecked, not "no link"', async () => {
+    const k = ownLink(41);
+    expect(await run(scriptedSockets((url) => ({ then: url === A ? 'closed' : 'silent' })), k.address)).toEqual({ state: 'unchecked' });
+  });
+
+  it('a relay that drops the connection before it says it’s done: unchecked, not "no link"', async () => {
+    const k = ownLink(42);
+    expect(await run(scriptedSockets((url) => ({ then: url === A ? 'drop' : 'silent' })), k.address)).toEqual({ state: 'unchecked' });
+  });
+
+  it('one relay refusing doesn’t hide another’s answer', async () => {
+    const k = ownLink(43);
+    const sockets = scriptedSockets((url, f) => (url === A ? { then: 'closed' } : { events: f.kinds?.[0] === 10011 ? [k.event] : [], then: 'eose' }));
+    expect(await run(sockets, k.address)).toMatchObject({ state: 'linked', pubkey: getPublicKey(k.sk) });
+  });
+});
