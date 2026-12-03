@@ -156,6 +156,7 @@
 .id-name { font-weight: 400; color: var(--ink-muted); }
 .id-muted { color: var(--ink-muted); }
 .id-note { margin-top: 12px; }
+.id-compact { margin: 0; }
 .id-choice { margin-top: 12px; cursor: pointer; }
 .id-preview { margin: 8px 0 12px; }
 .id-preview .hint { margin-top: 8px; }

@@ -112,4 +112,17 @@ describe.skipIf(!sqlite)('TursoWallStore on SQLite', () => {
     expect(await store.get(ROW.pledgeId)).toMatchObject({ verifierName: null, proof: null, showIdentity: false });
     await expect(store.updateDisplay('ef'.repeat(16), { verifierName: null, proof: null, showIdentity: true })).rejects.toThrow(/not found/);
   });
+
+  it('lists the visible listings on a network with identity badges on, newest first, up to the limit', async () => {
+    const db = baseDb(true);
+    const store = new TursoWallStore('libsql://x.turso.io', 'token', fakeTurso(db).fetchImpl);
+    await store.ensureSchema();
+    const row = (n: number, extra: Partial<ListingRow> = {}): ListingRow => ({ ...ROW, pledgeId: n.toString(16).padStart(32, '0'), contractAddress: `bchtest:p${n}`, createdAt: n, showIdentity: true, ...extra });
+    for (const r of [row(1), row(2, { showIdentity: false }), row(3), row(4, { hidden: true }), row(5, { network: 'mainnet' }), row(6), row(7)]) await store.insert(r);
+    // A row written before the column existed has NULL there: off.
+    db.prepare('UPDATE listings SET show_identity = NULL WHERE created_at = 7').run();
+    expect((await store.listWithIdentity('chipnet', 10)).map((r) => r.createdAt)).toEqual([6, 3, 1]);
+    expect((await store.listWithIdentity('chipnet', 2)).map((r) => r.createdAt)).toEqual([6, 3]);
+    expect((await store.listWithIdentity('mainnet', 10)).map((r) => r.createdAt)).toEqual([5]);
+  });
 });

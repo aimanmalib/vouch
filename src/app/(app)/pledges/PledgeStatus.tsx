@@ -22,6 +22,7 @@ import { useNow } from '@/lib/useNow';
 import { listOnWall, canListHere, LIST_ELSEWHERE_COPY, updateListedDisplay } from '@/lib/wallActions';
 import { IdentityBadge, useIdentities } from '@/components/IdentityBadge';
 import { TAMBAT_HOST, TAMBAT_URL } from '@/lib/config';
+import { WALL_BADGES_MAX } from '@/lib/wall';
 
 type Chain = { kind: 'loading' } | { kind: 'error'; msg: string } | { kind: 'ok'; sats: bigint; height: number; at: number };
 type Phase = 'loading' | 'offline' | 'unfunded' | 'active' | 'expired' | 'closed';
@@ -644,10 +645,11 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
                   <span>
                     <b>Show Nostr identity badges</b>
                     <span className="choice-help">
-                      Visitors’ browsers check whether your key is linked to a Nostr key with Tambat. This puts your full
-                      address on the public page. Their browsers connect to the default public Nostr relays, which see
-                      their IP and the address being looked up, and read a link proven on chain from a public BCH
-                      server. Badge links go to {TAMBAT_HOST}, a third-party site.
+                      Visitors’ browsers check whether your key is linked to a Nostr key with Tambat, on the public page
+                      and on the wall (for the newest {WALL_BADGES_MAX} pledges with badges on). This makes your full
+                      address public. Their browsers connect to the default public Nostr relays, which see their IP and
+                      the address being looked up, and read a link proven on chain from a public BCH server. Badge links
+                      go to {TAMBAT_HOST}, a third-party site.
                       {identityOn ? null : ' Relays are not contacted until you save.'}
                     </span>
                   </span>

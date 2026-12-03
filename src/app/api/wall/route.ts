@@ -1,12 +1,13 @@
 // GET  /api/wall?network=chipnet|mainnet  -> cards + stats, derived from the chain (edge-cached)
 // GET  /api/wall?id=<pledgeId>            -> one listed pledge (404 if missing or hidden)
 // GET  /api/wall?network=&verifier=<pubkey> -> listed pledges where this key is a verifier
+// GET  /api/wall?network=&identities=1     -> staker addresses for the wall's identity badges (not cached)
 // POST /api/wall {pledge, listSecret, listNonce, habit, verifierName?, proof?} -> list a pledge
 // PATCH /api/wall {pledgeId, listSecret, listNonce, verifierName?, proof?, showIdentity?} -> edit display fields
 import { NextResponse, connection, type NextRequest } from 'next/server';
 import { jsonError, networkParam } from '@/server/http';
 import { clientIp } from '@/server/rateLimit';
-import { listPledge, readWall, readPledge, readForVerifier, updateListing, restChain, readyWallStore } from '@/server/wall';
+import { listPledge, readWall, readWallIdentities, readPledge, readForVerifier, updateListing, restChain, readyWallStore } from '@/server/wall';
 import { VerifierError } from '@/server/verifier';
 
 /** Shared cache at the edge: judges' traffic hits Vercel's cache, not the chain upstreams. */
@@ -31,6 +32,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ network, cards }, { headers: { 'cache-control': 'no-store' } });
     }
     const network = networkParam(q.get('network') ?? 'chipnet');
+    if (q.get('identities') === '1') {
+      // Full staker addresses: not kept at the edge, so turning badges off takes effect at once.
+      return NextResponse.json(await readWallIdentities(network, { store }), { headers: { 'cache-control': 'no-store' } });
+    }
     const wall = await readWall(network, { store, chain: restChain });
     return NextResponse.json(wall, { headers: { 'cache-control': CACHE } });
   } catch (e) {

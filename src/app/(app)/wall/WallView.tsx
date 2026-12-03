@@ -4,11 +4,12 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useNetwork } from '@/lib/useNetwork';
-import { useWall } from '@/lib/useWall';
+import { useWall, useWallIdentities } from '@/lib/useWall';
 import { networkLabel, NETWORKS, type BchNetwork } from '@/lib/network';
-import type { WallState } from '@/lib/wall';
+import { WALL_BADGES_MAX, type WallCard, type WallState } from '@/lib/wall';
 import { StatsStrip } from '@/components/StatsStrip';
 import { SealSymbols } from '@/components/SealSymbols';
+import { IdentityNote, useIdentities } from '@/components/IdentityBadge';
 import { WallCardView } from './WallCard';
 import { TvlChart } from '@/components/TvlChart';
 
@@ -31,6 +32,22 @@ export function WallView() {
   const cards = data?.cards ?? [];
   const count = (f: Filter) => (f === 'all' ? cards.length : cards.filter((c) => c.state === f).length);
   const visible = filter === 'all' ? cards : cards.filter((c) => c.state === filter);
+  // Identity badges: a card only says that its staker turned them on, and the addresses come from a read that isn't
+  // cached. The wall checks the newest WALL_BADGES_MAX such cards in one look-up, whatever the filter.
+  const flagged = cards.filter((c) => c.showIdentity).slice(0, WALL_BADGES_MAX);
+  const idAddresses = useWallIdentities(error ? null : data);
+  const checked = new Map<string, string>();
+  for (const c of flagged) {
+    const address = idAddresses?.get(c.pledgeId);
+    if (address) checked.set(c.pledgeId, address);
+  }
+  const ids = useIdentities([...checked.values()]);
+  const badgeFor = (c: WallCard) => {
+    const address = checked.get(c.pledgeId);
+    if (address) return { identity: ids?.get(address) };
+    // While the addresses load, the cards the wall will check keep the line's place.
+    return !idAddresses && flagged.includes(c) ? { identity: null } : undefined;
+  };
 
   return (
     <main className="wrap page">
@@ -99,7 +116,7 @@ export function WallView() {
           ) : visible.length ? (
             <div className="wall-grid" data-testid="wall-grid">
               {visible.map((c) => (
-                <WallCardView key={c.pledgeId} c={c} />
+                <WallCardView key={c.pledgeId} c={c} badge={badgeFor(c)} />
               ))}
             </div>
           ) : cards.length ? (
@@ -121,6 +138,8 @@ export function WallView() {
               </Link>
             </div>
           )}
+          {/* Whenever the look-up runs, whatever the filter shows: it tells relays which addresses this page asks about. */}
+          {checked.size > 0 && <IdentityNote wall />}
         </>
       )}
     </main>

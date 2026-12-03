@@ -54,6 +54,8 @@ export interface WallStore {
   readonly kind: 'turso' | 'memory' | 'legacy-only';
   /** Visible (not hidden) listings on a network, newest first. */
   list(network: BchNetwork): Promise<ListingRow[]>;
+  /** Visible listings on a network whose staker turned identity badges on, newest first, at most `limit`. */
+  listWithIdentity(network: BchNetwork, limit: number): Promise<ListingRow[]>;
   insert(row: ListingRow): Promise<void>;
   saveState(pledgeId: string, state: WallState, stateJson: string, checkedAt: number): Promise<void>;
   /** Listings by this staker that aren't known to have ended (state active or not read yet). */
@@ -162,6 +164,10 @@ export class TursoWallStore implements WallStore {
     const r = await this.#exec('SELECT * FROM listings WHERE network = ? AND hidden = 0 ORDER BY created_at DESC LIMIT 200', [network]);
     return r.rows.map((cells) => TursoWallStore.#row(r.cols, cells));
   }
+  async listWithIdentity(network: BchNetwork, limit: number) {
+    const r = await this.#exec('SELECT * FROM listings WHERE network = ? AND hidden = 0 AND show_identity = 1 ORDER BY created_at DESC LIMIT ?', [network, limit]);
+    return r.rows.map((cells) => TursoWallStore.#row(r.cols, cells));
+  }
   async get(pledgeId: string) {
     const r = await this.#exec('SELECT * FROM listings WHERE pledge_id = ? AND hidden = 0 LIMIT 1', [pledgeId.toLowerCase()]);
     return r.rows[0] ? TursoWallStore.#row(r.cols, r.rows[0]) : null;
@@ -222,6 +228,9 @@ export class MemoryWallStore implements WallStore {
   }
   async list(network: BchNetwork) {
     return this.rows.filter((r) => r.network === network && !r.hidden).sort((a, b) => b.createdAt - a.createdAt);
+  }
+  async listWithIdentity(network: BchNetwork, limit: number) {
+    return (await this.list(network)).filter((r) => r.showIdentity).slice(0, limit);
   }
   async get(pledgeId: string) {
     const id = pledgeId.toLowerCase();

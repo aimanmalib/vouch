@@ -1,7 +1,9 @@
 import type { WallCard as Card } from '@/lib/wall';
+import type { Identity } from '@/lib/tambatLookup';
 import { formatBch, formatDateTime } from '@/lib/format';
 import { networkLabel } from '@/lib/network';
 import { BrandMark } from '@/components/Logo';
+import { CardBadge } from '@/components/IdentityBadge';
 
 const TAG = { active: 'In progress', kept: 'Refunded', paid: 'Paid to the beneficiary' } as const;
 
@@ -19,8 +21,11 @@ function Seals({ on, total, title }: { on: number; total: number; title: string 
   );
 }
 
-/** One listed pledge. The beneficiary is never shown; the staker only as a shortened address. */
-export function WallCardView({ c }: { c: Card }) {
+/**
+ * One listed pledge. The beneficiary is never shown; the staker only as a shortened address, with an identity line when
+ * the wall checks this staker's badge (`badge.identity` null or undefined: still checking).
+ */
+export function WallCardView({ c, badge }: { c: Card; badge?: { identity: Identity | null | undefined } }) {
   const n = c.verifierCount;
   const m = c.threshold ?? 1;
   const seals = c.sealsCollected;
@@ -64,6 +69,7 @@ export function WallCardView({ c }: { c: Card }) {
         </div>
         <h2>{c.habit}</h2>
         <p className="staker addr">{c.stakerShort}</p>
+        {badge && <CardBadge identity={badge.identity} />}
         <div className="wall-meta">
           <div>
             <p className="field-label">Stake</p>

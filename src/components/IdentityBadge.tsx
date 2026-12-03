@@ -49,6 +49,38 @@ export function useIdentities(addresses: readonly string[]): Map<string, Identit
   return result?.key === key ? result.map : null;
 }
 
+/**
+ * A wall card's line under the staker (null or undefined `identity`: still checking). The card is itself a link to the
+ * pledge's page, which has the full badge, so this line holds no link, no profile name and no full address, and it isn't
+ * announced as it changes (a wall can hold many).
+ */
+export function CardBadge({ identity }: { identity: Identity | null | undefined }) {
+  if (identity?.state === 'linked') {
+    return (
+      <div className="id-line id-compact" data-testid="id-linked">
+        <span className="badge id-badge" title={`Checked in your browser: the staker’s key signed for this Nostr key${identity.proof === 'tx' ? ' (on-chain proof)' : ''}.`}>
+          Tambat link
+        </span>
+        <span className="id-npub" title={identity.npub}>
+          {shortNpub(identity.npub)}
+        </span>
+      </div>
+    );
+  }
+  const [testid, text] = !identity
+    ? ['id-checking', 'Checking Nostr link…']
+    : identity.state === 'unchecked'
+      ? ['id-unchecked', 'Nostr link not fully checked']
+      : identity.state === 'unreachable'
+        ? ['id-unreachable', 'Couldn’t reach Nostr relays']
+        : ['id-not-linked', 'No Nostr link'];
+  return (
+    <div className="id-line id-compact" data-testid={testid}>
+      <span className="id-muted">{text}</span>
+    </div>
+  );
+}
+
 /** One line under the staker: the Nostr key this address is linked to, or why there's none to show. */
 export function IdentityBadge({ address, identity, label }: { address: string; identity: Identity | null | undefined; label?: string }) {
   const lead = label ? <span className="id-label">{label}</span> : null;
@@ -98,8 +130,21 @@ export function IdentityBadge({ address, identity, label }: { address: string; i
   );
 }
 
-/** Said once under the badge: what was checked, that names are self-chosen, and that this page talks to third-party relays, a BCH server and Tambat. */
-export function IdentityNote() {
+/**
+ * Said once under the badges: what was checked, that names are self-chosen, and that this page talks to third-party
+ * relays, a BCH server and Tambat. `wall`: the wording for the wall, whose cards link to each pledge's own page.
+ */
+export function IdentityNote({ wall = false }: { wall?: boolean }) {
+  if (wall) {
+    return (
+      <p className="footnote id-note" data-testid="id-note">
+        Tambat links (NIP-39) are checked in your browser: a link means the staker’s key signed for that Nostr key. This
+        page connects to the default public Nostr relays, which see your IP and the addresses being looked up. A link
+        proven on chain is read from a public BCH server, which also sees your IP. A pledge’s own page shows the full
+        badge, which links to {TAMBAT_HOST}, a third-party site.
+      </p>
+    );
+  }
   return (
     <p className="footnote id-note" data-testid="id-note">
       Tambat links (NIP-39) are checked in your browser: a link means the staker’s key signed for that Nostr key. Profile

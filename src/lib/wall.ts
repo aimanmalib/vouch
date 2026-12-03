@@ -15,6 +15,12 @@ export const NAME_MAX = 80;
 export const PROOF_MAX = 500;
 /** Each staker key can hold this many active listings at once. */
 export const MAX_ACTIVE_PER_STAKER = 5;
+/**
+ * The wall checks identity badges for at most this many listed pledges (the newest with badges on). One look-up covers
+ * them all and its bounds on relay spam are shared between their addresses, so the more it covers, the less spam it
+ * takes to leave every badge unchecked. The others show theirs on their own page.
+ */
+export const WALL_BADGES_MAX = 20;
 
 export const VISIBILITY_COPY = {
   public: { label: 'Listed on the wall', help: 'Shows on the wall: the goal, the stake, the deadline, and how it ends. Your address is shortened.' },
@@ -72,7 +78,7 @@ export interface WallCard {
   network: BchNetwork;
   version: 1 | 2;
   habit: string;
-  /** e.g. "bchtest:qz0d…h80q" — never the full address (that's only in `identity`, when the staker turns it on). */
+  /** e.g. "bchtest:qz0d…h80q" — never the full address (only `identity` and WallIdentities carry it, when the staker turns badges on). */
   stakerShort: string;
   stakeSats: string;
   state: WallState;
@@ -107,6 +113,20 @@ export interface WallCard {
    * (src/lib/tambatLookup.ts). Verifier addresses are never included.
    */
   identity?: { staker: string };
+  /**
+   * Only on wall cards (`GET /api/wall?network=`, cached at the edge): the staker turned identity badges on. The wall never
+   * carries the address itself; the wall page reads it from `GET /api/wall?network=&identities=1`, which isn't cached.
+   */
+  showIdentity?: true;
+}
+
+/**
+ * `GET /api/wall?network=&identities=1` (not cached at the edge, so turning badges off takes effect at once): pledge id →
+ * the staker's full P2PKH address, for the newest WALL_BADGES_MAX visible listings whose staker turned identity badges on.
+ */
+export interface WallIdentities {
+  network: BchNetwork;
+  identities: Record<string, string>;
 }
 
 export interface WallStats {

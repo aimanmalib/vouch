@@ -12,8 +12,8 @@ import { quorumTerms } from '@/lib/quorumActions';
 import type { StoredPledge } from '@/lib/pledges';
 import { buildQuorumKeep, buildQuorumBreakByVerifier, quorumSigsFromTx, QUORUM_FEE } from '@/lib/quorum';
 import { quorumContract, requestSpends, encodeQuorumRequest, quorumVerifyLink, decodeAnyVerifyRequest, type QuorumTerms, type QuorumVerifyRequest } from '@/lib/quorumShare';
-import { cleanHabit, cleanDisplayName, cleanProof, statsOf, shortAddress, HABIT_MAX, defaultVisibility, VISIBILITY_COPY } from '@/lib/wall';
-import { listPledge, readWall, readPledge, updateListing, readForVerifier, LIST_LIMITS, _test } from '@/server/wall';
+import { cleanHabit, cleanDisplayName, cleanProof, statsOf, shortAddress, HABIT_MAX, WALL_BADGES_MAX, defaultVisibility, VISIBILITY_COPY } from '@/lib/wall';
+import { listPledge, readWall, readWallIdentities, readPledge, updateListing, readForVerifier, LIST_LIMITS, _test } from '@/server/wall';
 import { MemoryWallStore, type ListingRow } from '@/server/wallStore';
 import { deriveState, type ChainReader } from '@/server/wallState';
 import { VerifierError, type PledgeTerms } from '@/server/verifier';
@@ -622,9 +622,72 @@ describe('display names, proof, public page, my vouches', () => {
     // The wall and "My vouches" lists never carry full addresses, even for a pledge with badges on.
     const wall = await readWall('chipnet', { ...deps(), fresh: true, now: 10_000_000, demoPubkey: null });
     expect(wall.cards[0].identity).toBeUndefined();
+    expect(wall.cards[0].showIdentity).toBe(true);
     expect(JSON.stringify(wall)).not.toContain(staker.address);
     const mine = await readForVerifier('chipnet', vs[0].hex, { ...deps(), now: 10_000_000, demoPubkey: null });
     expect(mine[0].identity).toBeUndefined();
+    expect(mine[0]).not.toHaveProperty('showIdentity');
+    // The wall's identities read: the staker only.
+    const ids = await readWallIdentities('chipnet', { store });
+    expect(ids).toEqual({ network: 'chipnet', identities: { [b.stored.id]: staker.address } });
+    for (const v of vs) expect(JSON.stringify(ids)).not.toContain(v.address);
+  });
+
+  it('identity badges on the wall: cards only say badges are on; the identities read has the addresses, on and off at once', async () => {
+    const on = v1Pledge();
+    const off = v1Pledge({ habit: 'Write 500 words' });
+    await list(on.body);
+    await list(off.body);
+    const wall = () => readWall('chipnet', { ...deps(), now: 10_000_000, demoPubkey: null });
+    const ids = async (network: 'chipnet' | 'mainnet' = 'chipnet') => (await readWallIdentities(network, { store })).identities;
+    const set = (p: ReturnType<typeof v1Pledge>, showIdentity: boolean) =>
+      updateListing({ pledgeId: p.stored.id, listSecret: p.listSecret, listNonce: p.listNonce, showIdentity, ip: '1.2.3.4' }, deps());
+    expect(await ids()).toEqual({});
+    expect((await wall()).cards.some((c) => 'showIdentity' in c)).toBe(false);
+
+    await set(on, true);
+    const cards = (await wall()).cards;
+    expect(cards.find((c) => c.pledgeId === on.stored.id)?.showIdentity).toBe(true);
+    expect(cards.find((c) => c.pledgeId === off.stored.id)).not.toHaveProperty('showIdentity');
+    expect(JSON.stringify(cards)).not.toContain(staker.address);
+    expect(await ids()).toEqual({ [on.stored.id]: staker.address });
+    expect(JSON.stringify(await ids())).not.toContain(verifier.address);
+    expect(await ids('mainnet')).toEqual({});
+
+    // Off: gone from the read at once (it has no cache), while the wall itself drops the flag on its next read.
+    await wall();
+    await set(on, false);
+    expect(await ids()).toEqual({});
+    expect((await wall()).cards.some((c) => 'showIdentity' in c)).toBe(false);
+
+    // Hidden: left out.
+    await set(on, true);
+    const row = store.rows.find((r) => r.pledgeId === on.stored.id)!;
+    row.hidden = true;
+    expect(await ids()).toEqual({});
+    row.hidden = false;
+    expect(await ids()).toEqual({ [on.stored.id]: staker.address });
+  });
+
+  it('identity badges on the wall: the identities read holds the newest WALL_BADGES_MAX pledges with badges on', async () => {
+    const p = v1Pledge();
+    await list(p.body);
+    await updateListing({ pledgeId: p.stored.id, listSecret: p.listSecret, listNonce: p.listNonce, showIdentity: true, ip: '1.2.3.4' }, deps());
+    const base = store.rows[0];
+    // More rows like it, each newer than the last (the store lists newest first). Every third one has badges off, so the
+    // newest WALL_BADGES_MAX rows hold fewer than WALL_BADGES_MAX with badges on: the cap counts only those.
+    const extra = Array.from({ length: WALL_BADGES_MAX + 12 }, (_, i) => ({
+      ...base,
+      pledgeId: (i + 1).toString(16).padStart(32, '0'),
+      contractAddress: `${base.contractAddress}-${i}`,
+      createdAt: base.createdAt + i + 1,
+      showIdentity: i % 3 !== 0,
+    }));
+    store.rows.push(...extra);
+    const on = [...extra].reverse().filter((r) => r.showIdentity);
+    const got = Object.keys((await readWallIdentities('chipnet', { store })).identities);
+    expect(got).toHaveLength(WALL_BADGES_MAX);
+    expect(got.sort()).toEqual(on.slice(0, WALL_BADGES_MAX).map((r) => r.pledgeId).sort());
   });
 
   it('hides a hidden listing from the public page', async () => {

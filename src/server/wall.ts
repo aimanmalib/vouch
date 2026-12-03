@@ -31,7 +31,9 @@ import {
   HABIT_MAX,
   NAME_MAX,
   PROOF_MAX,
+  WALL_BADGES_MAX,
   type WallCard,
+  type WallIdentities,
   type WallResponse,
 } from '@/lib/wall';
 import { seriesFromCards } from '@/lib/tvlSeries';
@@ -275,7 +277,7 @@ export async function readWall(network: BchNetwork, deps: ReadDeps): Promise<Wal
   rows.forEach((row, i) => {
     const d = derived[i];
     if (!d) return; // never seen on chain: not shown, not counted
-    cards.push(cardFrom(row, d, demo, now, tip));
+    cards.push(cardFrom(row, d, demo, now, tip, 'flag'));
   });
   const series = seriesFromCards(
     cards.map((c) => ({
@@ -300,15 +302,30 @@ export async function readWall(network: BchNetwork, deps: ReadDeps): Promise<Wal
 }
 
 /**
- * The staker's full P2PKH address, for the public page of a pledge whose staker turned identity badges on. The visitor's
- * browser looks its Tambat link up (src/lib/tambatLookup.ts). Only the one-pledge read carries it; the wall and
- * "My vouches" lists never do. Verifier addresses are not included.
+ * The staker's full P2PKH address, for a pledge whose staker turned identity badges on. The visitor's browser looks its
+ * Tambat link up (src/lib/tambatLookup.ts). Only the one-pledge read and the wall's identities read carry it, neither
+ * cached at the edge; the wall and "My vouches" lists never do. Verifier addresses are not included.
  */
 function identityOf(t: PledgeTerms, network: BchNetwork): NonNullable<WallCard['identity']> {
   return { staker: stakerP2pkhAddress(hexToBin(t.stakerPubkey), network) };
 }
 
-function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: number, tip: number | null, withIdentity = false): WallCard {
+/**
+ * Staker addresses for the wall's identity badges (`GET /api/wall?network=&identities=1`): the newest WALL_BADGES_MAX
+ * visible listings on `network` whose staker turned badges on, newest first like the wall. Read from the registry each
+ * time, without the wall's cache, so a staker who turns badges off drops out at once. The wall page uses those of its
+ * own cards that say badges are on.
+ */
+export async function readWallIdentities(network: BchNetwork, deps: { store: WallStore }): Promise<WallIdentities> {
+  const identities: Record<string, string> = {};
+  for (const row of await deps.store.listWithIdentity(network, WALL_BADGES_MAX)) {
+    identities[row.pledgeId] = identityOf(JSON.parse(row.termsJson) as PledgeTerms, row.network).staker;
+  }
+  return { network, identities };
+}
+
+/** `identity`: 'full' adds the staker's address (one-pledge read), 'flag' only says badges are on (wall cards). */
+function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: number, tip: number | null, identity: 'full' | 'flag' | 'none' = 'none'): WallCard {
   const t = JSON.parse(row.termsJson) as PledgeTerms;
   const v2 = row.version === 2;
   const isDemo = !v2 && !!demo && t.verifierPubkey.toLowerCase() === demo;
@@ -336,7 +353,8 @@ function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: nu
     ...(d.endTxid ? { endTxid: d.endTxid } : {}),
     contractAddress: row.contractAddress,
     legacy: row.legacy,
-    ...(withIdentity && row.showIdentity ? { identity: identityOf(t, row.network) } : {}),
+    ...(identity === 'full' && row.showIdentity ? { identity: identityOf(t, row.network) } : {}),
+    ...(identity === 'flag' && row.showIdentity ? { showIdentity: true as const } : {}),
   };
 }
 
@@ -365,7 +383,7 @@ export async function readPledge(pledgeId: string, deps: ReadDeps): Promise<Wall
   if (!d) return null;
   let tip: number | null = null;
   if (d.state === 'active') tip = await deps.chain.height(row.network).catch(() => null);
-  return cardFrom(row, d, demo, now, tip, true);
+  return cardFrom(row, d, demo, now, tip, 'full');
 }
 
 export interface UpdateListingInput {
