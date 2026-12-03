@@ -299,7 +299,16 @@ export async function readWall(network: BchNetwork, deps: ReadDeps): Promise<Wal
   return value;
 }
 
-function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: number, tip: number | null): WallCard {
+/**
+ * The staker's full P2PKH address, for the public page of a pledge whose staker turned identity badges on. The visitor's
+ * browser looks its Tambat link up (src/lib/tambatLookup.ts). Only the one-pledge read carries it; the wall and
+ * "My vouches" lists never do. Verifier addresses are not included.
+ */
+function identityOf(t: PledgeTerms, network: BchNetwork): NonNullable<WallCard['identity']> {
+  return { staker: stakerP2pkhAddress(hexToBin(t.stakerPubkey), network) };
+}
+
+function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: number, tip: number | null, withIdentity = false): WallCard {
   const t = JSON.parse(row.termsJson) as PledgeTerms;
   const v2 = row.version === 2;
   const isDemo = !v2 && !!demo && t.verifierPubkey.toLowerCase() === demo;
@@ -327,6 +336,7 @@ function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: nu
     ...(d.endTxid ? { endTxid: d.endTxid } : {}),
     contractAddress: row.contractAddress,
     legacy: row.legacy,
+    ...(withIdentity && row.showIdentity ? { identity: identityOf(t, row.network) } : {}),
   };
 }
 
@@ -355,7 +365,7 @@ export async function readPledge(pledgeId: string, deps: ReadDeps): Promise<Wall
   if (!d) return null;
   let tip: number | null = null;
   if (d.state === 'active') tip = await deps.chain.height(row.network).catch(() => null);
-  return cardFrom(row, d, demo, now, tip);
+  return cardFrom(row, d, demo, now, tip, true);
 }
 
 export interface UpdateListingInput {
@@ -365,15 +375,24 @@ export interface UpdateListingInput {
   /** undefined = leave unchanged; '' = clear; otherwise tidy and store. */
   verifierName?: unknown;
   proof?: unknown;
+  /** undefined = leave unchanged; true / false = turn identity badges on or off. */
+  showIdentity?: unknown;
   ip: string;
 }
 
-/** Staker-only update of display fields, proven by listSecret (same proof as listing). */
-export async function updateListing(input: UpdateListingInput, deps: ListDeps): Promise<{ pledgeId: string; verifierName: string | null; proof: string | null }> {
+/**
+ * Staker-only update of display fields, proven by listSecret (same proof as listing). `showIdentity` is echoed back
+ * when it was sent.
+ */
+export async function updateListing(
+  input: UpdateListingInput,
+  deps: ListDeps,
+): Promise<{ pledgeId: string; verifierName: string | null; proof: string | null; showIdentity?: boolean }> {
   const now = deps.now ?? Date.now();
   if (deps.store.kind === 'legacy-only') throw new VerifierError('Listing on the wall isn’t switched on for this deployment yet.', 503);
   const id = str(input.pledgeId).toLowerCase();
   if (!/^[0-9a-f]{32}$/.test(id)) throw new VerifierError('Bad pledge id');
+  if (input.showIdentity !== undefined && typeof input.showIdentity !== 'boolean') throw new VerifierError('showIdentity must be true or false.');
   const ipHash = hashIp(input.ip);
   await deps.store.recordAttempt(ipHash, null, now);
   if ((await deps.store.countAttempts(now - 3_600_000, { ipHash })) >= LIST_LIMITS.perIpPerHour) {
@@ -405,9 +424,10 @@ export async function updateListing(input: UpdateListingInput, deps: ListDeps): 
       if (!proof) throw new VerifierError(`The proof must be a short note or an https link, up to ${PROOF_MAX} characters.`);
     }
   }
-  await deps.store.updateDisplay(id, { verifierName, proof });
+  const showIdentity = typeof input.showIdentity === 'boolean' ? input.showIdentity : !!row.showIdentity;
+  await deps.store.updateDisplay(id, { verifierName, proof, showIdentity });
   cache.delete(row.network);
-  return { pledgeId: id, verifierName, proof };
+  return { pledgeId: id, verifierName, proof, ...(input.showIdentity !== undefined ? { showIdentity } : {}) };
 }
 
 /** Listed pledges on a network where `verifierPubkey` is a verifier. */

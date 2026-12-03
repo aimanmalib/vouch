@@ -2,7 +2,7 @@
 // GET  /api/wall?id=<pledgeId>            -> one listed pledge (404 if missing or hidden)
 // GET  /api/wall?network=&verifier=<pubkey> -> listed pledges where this key is a verifier
 // POST /api/wall {pledge, listSecret, listNonce, habit, verifierName?, proof?} -> list a pledge
-// PATCH /api/wall {pledgeId, listSecret, listNonce, verifierName?, proof?} -> edit display fields
+// PATCH /api/wall {pledgeId, listSecret, listNonce, verifierName?, proof?, showIdentity?} -> edit display fields
 import { NextResponse, connection, type NextRequest } from 'next/server';
 import { jsonError, networkParam } from '@/server/http';
 import { clientIp } from '@/server/rateLimit';
@@ -21,7 +21,8 @@ export async function GET(req: NextRequest) {
     if (id) {
       const card = await readPledge(id, { store, chain: restChain });
       if (!card) return NextResponse.json({ error: 'Pledge not found' }, { status: 404, headers: { 'cache-control': 'no-store' } });
-      return NextResponse.json({ card }, { headers: { 'cache-control': CACHE } });
+      // A card with identity carries the staker's full address: not kept at the edge, so turning badges off takes effect at once.
+      return NextResponse.json({ card }, { headers: { 'cache-control': card.identity ? 'no-store' : CACHE } });
     }
     const verifier = q.get('verifier');
     if (verifier) {
@@ -76,6 +77,7 @@ export async function PATCH(req: NextRequest) {
       listNonce?: unknown;
       verifierName?: unknown;
       proof?: unknown;
+      showIdentity?: unknown;
     } | null;
     if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Bad request' }, { status: 400 });
     if (body.pledgeId == null) throw new VerifierError('Missing pledge id');
@@ -86,6 +88,7 @@ export async function PATCH(req: NextRequest) {
         listNonce: body.listNonce,
         verifierName: body.verifierName,
         proof: body.proof,
+        showIdentity: body.showIdentity,
         ip: clientIp(req.headers),
       },
       { store, chain: restChain },

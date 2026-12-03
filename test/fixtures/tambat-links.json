@@ -1,0 +1,76 @@
+{
+  "about": "Public data read from Nostr relays and the BCH chain, kept unchanged as test input for src/lib/tambat.ts. Same vectors as Tambat's tests (github.com/aimanmalib/tambat, tests/fixtures/ and examples/).",
+  "paytacaMessage": {
+    "note": "A link signed with a Paytaca wallet over WalletConnect (bch_signMessage), prefixed address, read from relays in Nov 2026.",
+    "address": "bitcoincash:qp2n90karn7qnp7thtqzsgj2hfjze6ktgs8r2mm56u",
+    "event": {
+      "content": "",
+      "created_at": 1794907987,
+      "id": "d7c03eee500222e86c5d2b1836a26983a5115b91a5ba23b59b80ed480b1b489b",
+      "kind": 10011,
+      "pubkey": "d7cc4e496b1be8fe2ba73d46f34058f3a5248816211fcf03f72a2fb83b0db263",
+      "sig": "93b57dc958166a29e47d6cb79821ebb97367cff4d8eca9266f04d2155410ec0cd7e52fda2bb877d7dc136e51907e9735049003fc8d4e0ef0a909bdb29af11f3c",
+      "tags": [
+        [
+          "i",
+          "bch:bitcoincash:qp2n90karn7qnp7thtqzsgj2hfjze6ktgs8r2mm56u",
+          "H4eq9ZW3rMuOUmkGviCpDZGngxTdLpcR07577d0E8/WuGYLmbIzGJFltQBz8AEzYw8jkctbBb0XlIt+lILKYdSA="
+        ]
+      ]
+    }
+  },
+  "otherClientTxAndMessage": {
+    "note": "Published by another NIP-39 client: one claim proved by a mainnet transaction (tx:<txid>), one by a signed message (bare addresses).",
+    "address": "bitcoincash:qr7gfcdqppyczuy28c76eggjxgak5wfl3gxsz4ast0",
+    "messageAddress": "bitcoincash:qpg4um6knjwzncq50w3jlau8fzezpwfcqcvr6wfqvj",
+    "txid": "1f765b727ee92b10c4c9d2d08439126c5e33bd53634e53dd6dfacd818b00895f",
+    "raw": "0200000001da9695c0621577bba49c26f65278ad462fc46e172dc4c1b1ffe68790ee6934d4010000006441154ee38f036c2820e92b1ce574488a53378d003a28b016de510fcf51642997be9a35bb323ff25ef8c4ebb9669ce0de3e0e6d4418a1eb0fc1adc69238b45d761461210265f3e9fd05ef776c3180cb352bbc2688d51ccac7bf8bfd3ad7ad357f137c2c9bffffffff0200000000000000007b6a4c78566572696679696e672074686174204920636f6e74726f6c2074686520666f6c6c6f77696e67204e6f737472207075626c6963206b65793a206e7075623172717a356d646a6d6d33666b6a383239756532677570677178326b63786774387032347465666665746d71766c7335666c326371616d72303867e00d1600000000001976a914fc84e1a0084981708a3e3daca112323b6a393f8a88ac00000000",
+    "sources": {
+      "d43469ee9087e6ffb1c1c42d176ec42f46ad7852f6269ca4bb771562c09596da": "02000000011914f2b1d8285c67801c2386eacd61ee422508f9e069d6fce2c29079c350ff2f010000006441e10e65450cf33e43b6932ca92f104ab168a1af31f51cd220d54f7524c12da69e62c538f16048ee4890e9b6643b731467de55a451b53e7afda9dd7c7d78cd6c2161210265f3e9fd05ef776c3180cb352bbc2688d51ccac7bf8bfd3ad7ad357f137c2c9bffffffff02e8030000000000001976a914515e6f569c9c29e0147ba32ff78748b220b9380688ac280f1600000000001976a914fc84e1a0084981708a3e3daca112323b6a393f8a88ac00000000"
+    },
+    "event": {
+      "kind": 10011,
+      "created_at": 1795120890,
+      "tags": [
+        [
+          "i",
+          "bch:qr7gfcdqppyczuy28c76eggjxgak5wfl3gxsz4ast0",
+          "tx:1f765b727ee92b10c4c9d2d08439126c5e33bd53634e53dd6dfacd818b00895f"
+        ],
+        [
+          "i",
+          "bch:qpg4um6knjwzncq50w3jlau8fzezpwfcqcvr6wfqvj",
+          "H5KtJ5ZojQe+9s+2Y1jQBRcmmPLbR7Rzs/6Zg30njMQkejBaefQQP/ZHQHm0BS91V5Rxbvf+g73edVCbbwR8V60="
+        ]
+      ],
+      "content": "",
+      "pubkey": "18054db65bdc53691d45e6548e050032ad8321670aaabca5395ec0cfc289fab0",
+      "id": "f156ff149bfafedb9b2caa08c9cb2af2847c7d6369f9d84c2990f71a106181f9",
+      "sig": "2905c5aa592dd8768945134c6c86e836b65dac08adad477eaf4c86c5b0f138244dc05eae924a365188e2d7a073717cc613e88b74b989476fce56a6c21fba549b"
+    }
+  },
+  "bitcoincashDialect": {
+    "note": "Another NIP-39 client: the bitcoincash: platform and a bare txid as the proof.",
+    "address": "bitcoincash:qrsjayu9d5hwvup0ahvg7htt5e3v2ktsmc847z5zzx",
+    "txid": "09ec433b14b5227762bb01410eda847dcd039703eec47634dcd5cadc0eedb4d3",
+    "raw": "0200000001420d816d88d3bb7645e7e8dbc26338c81ab9943d7906451a6d9cf89470bb81b6010000006441a7b41f3cb000254f6c2d28a5a52d352f5345e4a77ba2803b5236458157daffe5466f6e62411ef384bb0489aeece3bff97f3996450944b015326efe073305fe45612103c55d45d3c20d359e990898b0ddba167bd9c4da094b5eab6d77cfcea6c6ea3c7400000000020000000000000000806a04435347004c78566572696679696e672074686174204920636f6e74726f6c2074686520666f6c6c6f77696e67204e6f737472207075626c6963206b65793a206e70756231337737727a306b3936376b3435783474647934637a70736e326c6a6638796b736b34307479733773716d336d35646b7277347071713461666468e0601500000000001976a914e12e93856d2ee6702fedd88f5d6ba662c55970de88ac00000000",
+    "sources": {
+      "b681bb7094f89c6d1a4506793d94b91ac83863c2dbe8e74576bbd3886d810d42": "020000000182fceb8c27f0cc8689b2aab95f5dfb299945fe20e6f84607fcb3d97d8ce2ddf0010000006441033d247375875972ec6ddee8763ba516c3534e7b6a1b54d6e44c52403272a3ba5f2c9582d4a8ed778961f02a23066c6a0000e025980d85f385ed105854e5a734612103d8494e822ec107ad3366be09724565e0b64ebb2f3b66f5184cd802d965dbea15000000000210270000000000001976a91495ab7d78343ab9b5ebd2dba685edd115e5af4b0488ac2a621500000000001976a914e12e93856d2ee6702fedd88f5d6ba662c55970de88ac00000000"
+    },
+    "event": {
+      "id": "f82b89248e61b4c48d42b0606e68f98fd81a7a2785ade9042b4c9f74d7fe33be",
+      "pubkey": "8bbc313ec5d7ad5a1aab692b81061357e49392d0b55eb243d006e3ba36c37542",
+      "created_at": 1795125863,
+      "kind": 10011,
+      "tags": [
+        [
+          "i",
+          "bitcoincash:qrsjayu9d5hwvup0ahvg7htt5e3v2ktsmc847z5zzx",
+          "09ec433b14b5227762bb01410eda847dcd039703eec47634dcd5cadc0eedb4d3"
+        ]
+      ],
+      "content": "",
+      "sig": "0e166e14d592a1fbb5a48bfc1a69f3e96af6c5328de96109f524b914e4e3fbd9c83a4717b21951fa9297802a436ca1772359de586f219824296f4b82771bdeca"
+    }
+  }
+}

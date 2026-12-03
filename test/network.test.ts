@@ -9,7 +9,7 @@ import {
   hash160,
   binToHex,
 } from '@bitauth/libauth';
-import { checkAddress, addressNetwork, resolveNetwork, defaultNetwork, explorerTx, explorerAddr, cashPrefix, isNetwork } from '@/lib/network';
+import { checkAddress, addressNetwork, resolveNetwork, defaultNetwork, explorerTx, explorerAddr, cashPrefix, isNetwork, mainnetSpelling } from '@/lib/network';
 import { createPledgeContract, validatePledge, newPledgeId, MIN_STAKE, DUST, DEFAULT_MAX_FEE } from '@/lib/vouch';
 import { decodeVerifyRequest, encodeVerifyRequest, type VerifyRequest } from '@/lib/share';
 import { addressParam, networkParam } from '@/server/http';
@@ -105,6 +105,14 @@ describe('network selection', () => {
     expect(explorerAddr('mainnet', MAIN)).toBe(`https://explorer.bitcoinunlimited.info/address/${MAIN}`);
     expect(cashPrefix('mainnet')).toBe('bitcoincash');
     expect(cashPrefix('chipnet')).toBe('bchtest');
+  });
+
+  it('the mainnet spelling of a chipnet address is the same key (Tambat links name mainnet addresses)', () => {
+    const pk = pub();
+    expect(mainnetSpelling(addr('bchtest', CashAddressType.p2pkh, pk))).toBe(addr('bitcoincash', CashAddressType.p2pkh, pk));
+    expect(mainnetSpelling(MAIN)).toBe(MAIN);
+    expect(mainnetSpelling(' ' + MAIN.toUpperCase() + ' ')).toBe(MAIN);
+    expect(mainnetSpelling('not an address')).toBe('not an address');
   });
 
   it('the minimum stake covers mainnet dust plus the fee cap', () => {

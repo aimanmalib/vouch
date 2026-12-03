@@ -12,6 +12,8 @@ export interface StoredPledge {
   beneficiaryName?: string; // display only
   /** Optional off-chain proof (note or https link) the verifier can check. Display only. */
   proof?: string;
+  /** The staker turned on identity badges on the public page (stored on the server; this is the browser's copy). */
+  showIdentity?: boolean;
   deadlineAt?: number; // ms, the wall-clock time the user picked (deadline height is derived from it)
   contractAddress: string;
   network: 'chipnet' | 'mainnet';
@@ -190,6 +192,7 @@ export function normalizePledge(v: unknown): StoredPledge | null {
   if (str(v.verifierName)) out.verifierName = v.verifierName as string;
   if (str(v.beneficiaryName)) out.beneficiaryName = v.beneficiaryName as string;
   if (str(v.proof)) out.proof = v.proof as string;
+  if (v.showIdentity === true) out.showIdentity = true;
   const deadlineAt = finite(v.deadlineAt);
   if (deadlineAt && deadlineAt > 0) out.deadlineAt = deadlineAt;
   const lastTxid = lowerHex(v.lastTxid, HEX_TXID);

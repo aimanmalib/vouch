@@ -579,6 +579,54 @@ describe('display names, proof, public page, my vouches', () => {
     expect(none).toEqual([]);
   });
 
+  it('identity badges: off by default; only the creating browser turns them on, adding the staker\'s full address', async () => {
+    const p = v1Pledge();
+    await list(p.body);
+    const read = (demoPubkey: string | null = null) => readPledge(p.stored.id, { ...deps(), now: 10_000_000, demoPubkey });
+    const update = (fields: Record<string, unknown>, listSecret = p.listSecret) =>
+      updateListing({ pledgeId: p.stored.id, listSecret, listNonce: p.listNonce, ...fields, ip: '1.2.3.4' }, deps());
+    expect(store.rows[0].showIdentity).toBeFalsy();
+    expect((await read())?.identity).toBeUndefined();
+    expect((await err(update({ showIdentity: true }, 'ab'.repeat(32)))).status).toBe(403);
+    expect((await err(update({ showIdentity: 'yes' }))).status).toBe(400);
+    expect(store.rows[0].showIdentity).toBeFalsy();
+
+    expect(await update({ showIdentity: true })).toEqual({ pledgeId: p.stored.id, verifierName: null, proof: null, showIdentity: true });
+    const card = await read();
+    expect(card?.identity).toEqual({ staker: staker.address });
+    expect(card?.identity).not.toHaveProperty('verifiers');
+    expect(card?.stakerShort).toBe(shortAddress(staker.address));
+    // Editing the name alone leaves it on (and isn't echoed). Verifier addresses are never published, including the demo's.
+    expect(await update({ verifierName: 'Miguel (StrungSafe)' })).not.toHaveProperty('showIdentity');
+    expect((await read())?.identity).toEqual({ staker: staker.address });
+    expect((await read(verifier.hex))?.identity).toEqual({ staker: staker.address });
+    expect(JSON.stringify(await read())).not.toContain(verifier.address);
+
+    await update({ showIdentity: false });
+    expect((await read())?.identity).toBeUndefined();
+    expect(store.rows[0].verifierName).toBe('Miguel (StrungSafe)');
+  });
+
+  it('identity badges on a group pledge publish only the staker address, and only on its public page', async () => {
+    const b = v2Pledge();
+    await list(b.body);
+    await updateListing({ pledgeId: b.stored.id, listSecret: b.listSecret, listNonce: b.listNonce, showIdentity: true, ip: '1.2.3.4' }, deps());
+    const card = await readPledge(b.stored.id, { ...deps(), now: 10_000_000, demoPubkey: null });
+    expect(card?.identity).toEqual({ staker: staker.address });
+    expect(card?.identity).not.toHaveProperty('verifiers');
+    const one = await readPledge(b.stored.id, { ...deps(), now: 10_000_000, demoPubkey: vs[1].hex });
+    expect(one?.identity).toEqual({ staker: staker.address });
+    expect(JSON.stringify(one)).not.toContain(vs[0].address);
+    expect(JSON.stringify(one)).not.toContain(vs[1].address);
+    expect(JSON.stringify(one)).not.toContain(vs[2].address);
+    // The wall and "My vouches" lists never carry full addresses, even for a pledge with badges on.
+    const wall = await readWall('chipnet', { ...deps(), fresh: true, now: 10_000_000, demoPubkey: null });
+    expect(wall.cards[0].identity).toBeUndefined();
+    expect(JSON.stringify(wall)).not.toContain(staker.address);
+    const mine = await readForVerifier('chipnet', vs[0].hex, { ...deps(), now: 10_000_000, demoPubkey: null });
+    expect(mine[0].identity).toBeUndefined();
+  });
+
   it('hides a hidden listing from the public page', async () => {
     const p = v1Pledge();
     await list(p.body);

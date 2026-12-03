@@ -72,7 +72,7 @@ export interface WallCard {
   network: BchNetwork;
   version: 1 | 2;
   habit: string;
-  /** e.g. "bchtest:qz0d…h80q" — never the full address. */
+  /** e.g. "bchtest:qz0d…h80q" — never the full address (that's only in `identity`, when the staker turns it on). */
   stakerShort: string;
   stakeSats: string;
   state: WallState;
@@ -101,6 +101,12 @@ export interface WallCard {
   endTxid?: string;
   /** README chipnet test runs seeded onto the wall. */
   legacy: boolean;
+  /**
+   * Only on the one-pledge read (`GET /api/wall?id=`, not cached at the edge) and only when the staker turned on identity
+   * badges: the staker's full P2PKH address, so a visitor's browser can check which Nostr key it is linked to
+   * (src/lib/tambatLookup.ts). Verifier addresses are never included.
+   */
+  identity?: { staker: string };
 }
 
 export interface WallStats {

@@ -146,3 +146,17 @@
 .swatch { display: inline-block; width: 14px; height: 4px; margin-right: 6px; vertical-align: middle; }
 .swatch-tvl { background: var(--mint-deep, #1f7a5c); }
 .swatch-count { background: var(--ink, #222); }
+
+/* Identity badges: Tambat links (NIP-39) checked in the visitor's browser */
+.id-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 0; font-size: 0.875rem; line-height: 1.4; }
+.id-line .badge { padding: 2px 8px; gap: 4px; }
+.id-label { font-family: var(--font-mono); font-size: max(12px, 0.75rem); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
+.id-who { overflow-wrap: anywhere; }
+.id-npub { font-family: var(--font-mono); font-weight: 400; }
+.id-name { font-weight: 400; color: var(--ink-muted); }
+.id-muted { color: var(--ink-muted); }
+.id-note { margin-top: 12px; }
+.id-choice { margin-top: 12px; cursor: pointer; }
+.id-preview { margin: 8px 0 12px; }
+.id-preview .hint { margin-top: 8px; }
+.id-preview .addr { font-size: inherit; }
