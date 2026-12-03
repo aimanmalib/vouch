@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import type { Identity } from '@/lib/tambatLookup';
 import { shortNpub } from '@/lib/format';
-import { tambatLookupUrl } from '@/lib/config';
+import { TAMBAT_HOST, tambatLookupUrl } from '@/lib/config';
 import { mainnetSpelling } from '@/lib/network';
 
 const CACHE_MS = 60_000;
@@ -104,7 +104,7 @@ export function IdentityNote() {
     <p className="footnote id-note" data-testid="id-note">
       Tambat links (NIP-39) are checked in your browser: the staker’s key signed for its Nostr key. Profile names are
       chosen by their owners. This page connects to the default public Nostr relays, which see your IP and the address
-      being looked up. Badge links go to tambat.sasateguh.com, a third-party site.
+      being looked up. Badge links go to {TAMBAT_HOST}, a third-party site.
     </p>
   );
 }

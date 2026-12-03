@@ -47,5 +47,7 @@ export function parseTambatUrl(raw: string | undefined): string {
 }
 
 export const TAMBAT_URL = parseTambatUrl(process.env.NEXT_PUBLIC_TAMBAT_URL);
+/** The host badges link to, for text that names it (TAMBAT_URL is always a valid https:// URL). */
+export const TAMBAT_HOST = new URL(TAMBAT_URL).host;
 /** Tambat's look-up page for an npub or address: every check, step by step. */
 export const tambatLookupUrl = (q: string) => `${TAMBAT_URL}/lookup?q=${encodeURIComponent(q)}`;

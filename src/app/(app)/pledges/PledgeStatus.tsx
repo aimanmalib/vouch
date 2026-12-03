@@ -21,7 +21,7 @@ import { QuorumPanel } from './QuorumPanel';
 import { useNow } from '@/lib/useNow';
 import { listOnWall, canListHere, LIST_ELSEWHERE_COPY, updateListedDisplay } from '@/lib/wallActions';
 import { IdentityBadge, useIdentities } from '@/components/IdentityBadge';
-import { TAMBAT_URL } from '@/lib/config';
+import { TAMBAT_HOST, TAMBAT_URL } from '@/lib/config';
 
 type Chain = { kind: 'loading' } | { kind: 'error'; msg: string } | { kind: 'ok'; sats: bigint; height: number; at: number };
 type Phase = 'loading' | 'offline' | 'unfunded' | 'active' | 'expired' | 'closed';
@@ -646,8 +646,8 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
                     <span className="choice-help">
                       Visitors’ browsers check whether your key is linked to a Nostr key with Tambat. This puts your full
                       address on the public page. Their browsers connect to the default public Nostr relays, which see
-                      their IP and the address being looked up. Badge links go to tambat.sasateguh.com, a third-party
-                      site. Relays are not contacted until you save.
+                      their IP and the address being looked up. Badge links go to {TAMBAT_HOST}, a third-party site.
+                      Relays are not contacted until you save.
                     </span>
                   </span>
                 </label>
