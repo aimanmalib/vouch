@@ -59,6 +59,50 @@ describe('sharedRunner', () => {
     expect(c.log).toEqual(['open 1', 'close 1']);
   });
 
+  it('a task still waiting when its signal aborts leaves the queue; one that has started runs to the end', async () => {
+    const c = counting();
+    const run = sharedRunner(c.open, 1);
+    const first = deferred();
+    const ran: string[] = [];
+    const leave = new AbortController();
+    const a = run(async () => {
+      ran.push('a');
+      await first.promise;
+      return 'a';
+    }, leave.signal);
+    const b = run(async () => {
+      ran.push('b');
+      return 'b';
+    }, leave.signal);
+    const c3 = run(async () => {
+      ran.push('c');
+      return 'c';
+    });
+    await tick();
+    leave.abort(); // `a` is running, `b` is queued
+    first.resolve();
+    expect(await a).toBe('a');
+    await expect(b).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await c3).toBe('c');
+    expect(ran).toEqual(['a', 'c']);
+    // An already aborted signal never takes a slot.
+    await expect(run(async () => 'late', leave.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(c.log).toEqual(['open 1', 'close 1']);
+  });
+
+  it('a resource that fails to close doesn’t replace the task’s result', async () => {
+    const run = sharedRunner(
+      () => ({
+        close: () => {
+          throw new Error('socket already gone');
+        },
+      }),
+      2,
+    );
+    expect(await run(async () => 'kept')).toBe('kept');
+    expect(await run(async () => 'again')).toBe('again');
+  });
+
   it('closes the resource after the last task, even one that fails, and opens a new one for later tasks', async () => {
     const c = counting();
     const run = sharedRunner(c.open, 3);

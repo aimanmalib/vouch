@@ -67,12 +67,37 @@ export const MAX_AUTHORS_PER_ADDRESS = 10;
 export const MAX_PROOF_TXS = 6;
 export const MAX_TXS_PER_EVENT = 2;
 
+/**
+ * What one look-up may cost: claim checks in the first round, events asked of each relay for it, and proof transactions
+ * read (each with every transaction it spends, so at most `proofInputs` of those).
+ */
+export interface LookupBudget {
+  checks: number;
+  events: number;
+  proofTxs: number;
+  proofInputs: number;
+}
+/** A pledge's page: the staker's address, checked as far as Tambat's own links need. */
+export const PAGE_BUDGET: LookupBudget = { checks: MAX_CHECKS, events: 500, proofTxs: MAX_PROOF_TXS, proofInputs: MAX_PROOF_INPUTS };
+/**
+ * One wall card. The wall looks up each of its newest WALL_BADGES_MAX cards with badges on (src/lib/wall.ts) on its own,
+ * so this is one look-up's budget shared out between them: the wall's claim checks, events and proof reads together stay
+ * within one look-up at PAGE_BUDGET, as when one look-up checked every card (test/tambat-lookup.test.ts checks the sums),
+ * and one staker's relay spam or proof transactions use up only their own card's share. Two proof transactions
+ * (MAX_TXS_PER_EVENT), because every claim in an author's newest event must pass: one genuine author proving two
+ * addresses on chain needs both read. Two coins each keeps the wall's reads within one look-up's. A link a card can't
+ * finish shows as not fully checked on it; the pledge's page reads more.
+ */
+export const WALL_BUDGET: LookupBudget = { checks: 100, events: 25, proofTxs: 2, proofInputs: 2 };
+
 interface RelayAnswer {
   events: unknown[];
   /** The relay sent as many events as the filter's limit, so it may have left some out. */
   full: boolean;
   /** The relay said it had sent everything it holds (EOSE) in time. */
   answered: boolean;
+  /** This query got a connection to the relay. */
+  connected: boolean;
 }
 
 /**
@@ -86,7 +111,7 @@ async function askRelay(pool: AbstractSimplePool, relay: string, filter: Filter,
   try {
     await pool.ensureRelay(relay, { connectionTimeout: timeoutMs });
   } catch {
-    return { events: [], full: false, answered: false };
+    return { events: [], full: false, answered: false, connected: false };
   }
   return new Promise((resolve) => {
     const events: unknown[] = [];
@@ -98,7 +123,7 @@ async function askRelay(pool: AbstractSimplePool, relay: string, filter: Filter,
       clearTimeout(sub.deadline);
       // Closing waits for the subscription to have opened; if that failed (the relay went away), there is nothing to close.
       Promise.resolve(sub.closer?.close()).catch(() => {});
-      resolve({ events, full: events.length >= cap, answered });
+      resolve({ events, full: events.length >= cap, answered, connected: true });
     };
     sub.deadline = setTimeout(() => finish(false), timeoutMs);
     sub.closer = pool.subscribe([relay], filter, {
@@ -116,9 +141,11 @@ async function askRelay(pool: AbstractSimplePool, relay: string, filter: Filter,
   });
 }
 
-/** One relay pool for a whole look-up (its rounds reuse the connections); `close` when done. */
+/**
+ * One relay pool: a look-up's rounds, and the look-ups that run together (src/lib/identityLookups.ts), reuse its
+ * connections. `reached` and `answered` count the relays of each query on its own. `close` when done.
+ */
 export function relayPool(relays: string[] = TAMBAT_RELAYS, timeoutMs = 4000, socket: typeof WebSocket = globalThis.WebSocket): { query: RelayQuery; close: () => void } {
-  const reached = new Set<string>();
   const pool = new AbstractSimplePool({
     // Events are checked here, and only the ones that matter: a pool that checked each one a relay sends would let that
     // relay keep the browser busy. Each relay is asked on its own (`askRelay`), because the pool drops an event whose id
@@ -127,16 +154,17 @@ export function relayPool(relays: string[] = TAMBAT_RELAYS, timeoutMs = 4000, so
     websocketImplementation: socket,
     // A relay that accepts the connection but never answers must not hold the look-up past its timeout.
     maxWaitForConnection: timeoutMs,
-    onRelayConnectionSuccess: (url) => reached.add(url),
   });
   return {
     query: async (filter) => {
       const answers = await Promise.all(
-        relays.map((r) => askRelay(pool, r, filter, timeoutMs).catch((): RelayAnswer => ({ events: [], full: false, answered: false }))),
+        relays.map((r) =>
+          askRelay(pool, r, filter, timeoutMs).catch((): RelayAnswer => ({ events: [], full: false, answered: false, connected: false })),
+        ),
       );
       return {
         events: answers.flatMap((a) => a.events),
-        reached: reached.size,
+        reached: answers.filter((a) => a.connected).length,
         answered: answers.filter((a) => a.answered).length,
         full: answers.some((a) => a.full),
       };
@@ -165,16 +193,16 @@ async function readExact(readTx: TxReader, txid: string): Promise<string | null>
 
 /**
  * Each proof transaction with every transaction it spends. A proof whose reads fail, or come back as some other
- * transaction, is left out, so its link shows as unchecked rather than failed.
+ * transaction, or that spends more than `maxInputs`, is left out, so its link shows as unchecked rather than failed.
  */
-export async function readEvidence(txids: string[], readTx: TxReader): Promise<Record<string, TxEvidence>> {
+export async function readEvidence(txids: string[], readTx: TxReader, maxInputs = MAX_PROOF_INPUTS): Promise<Record<string, TxEvidence>> {
   const out: Record<string, TxEvidence> = {};
   await Promise.all(
     txids.map(async (txid) => {
       const raw = await readExact(readTx, txid);
       if (!raw) return;
       const tx = decodeTransaction(hexToBin(raw));
-      if (typeof tx === 'string' || tx.inputs.length > MAX_PROOF_INPUTS) return;
+      if (typeof tx === 'string' || tx.inputs.length > maxInputs) return;
       const ids = [...new Set(tx.inputs.map((i) => binToHex(i.outpointTransactionHash)))];
       const sources = await Promise.all(ids.map((id) => readExact(readTx, id)));
       if (sources.some((s) => !s)) return;
@@ -189,9 +217,13 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.e
 /**
  * Identity of each address (any network; P2PKH only), checked in this browser. Keys are the addresses as given.
  * Never rejects: a failed relay round reads as no events, no relay reached at all gives `unreachable`, and relays that
- * never finish answering give `unchecked`.
+ * never finish answering give `unchecked`. `budget` bounds the work (PAGE_BUDGET, or WALL_BUDGET for a wall card).
  */
-export async function lookupIdentities(addresses: string[], deps: { query: RelayQuery; readTx: TxReader }): Promise<Map<string, Identity>> {
+export async function lookupIdentities(
+  addresses: string[],
+  deps: { query: RelayQuery; readTx: TxReader },
+  budget: LookupBudget = PAGE_BUDGET,
+): Promise<Map<string, Identity>> {
   const out = new Map<string, Identity>();
   const targets = new Map<string, Uint8Array>();
   const spellings = new Set<string>();
@@ -206,7 +238,7 @@ export async function lookupIdentities(addresses: string[], deps: { query: Relay
   }
   if (!targets.size) return out;
 
-  const found = await deps.query({ kinds: [LINK_KIND], '#i': [...spellings], limit: 500 });
+  const found = await deps.query({ kinds: [LINK_KIND], '#i': [...spellings], limit: budget.events });
   if (found.reached === 0) {
     for (const a of targets.keys()) out.set(a, { state: 'unreachable' });
     return out;
@@ -225,12 +257,12 @@ export async function lookupIdentities(addresses: string[], deps: { query: Relay
     seen.add(`${e.id}:${e.sig}`);
     let valid: boolean | undefined;
     for (const [a, payload] of targets) {
-      if (++checks > MAX_CHECKS) break;
+      if (++checks > budget.checks) break;
       const form = targetClaim(e, payload);
       if (!form || !(valid ??= eventValid(e))) continue;
       candidates.get(a)!.push({ e, tx: form === 'tx' });
     }
-    if (checks > MAX_CHECKS) {
+    if (checks > budget.checks) {
       stoppedShort = true;
       break;
     }
@@ -273,7 +305,7 @@ export async function lookupIdentities(addresses: string[], deps: { query: Relay
     if (!e || !(claimsOf(e) ?? []).some((c) => c.payload && payloads.some((p) => sameBytes(p, c.payload!)))) continue;
     for (const t of proofTxids(e).slice(0, MAX_TXS_PER_EVENT)) txids.add(t);
   }
-  const txs = txids.size ? await readEvidence([...txids].slice(0, MAX_PROOF_TXS), deps.readTx) : {};
+  const txs = txids.size ? await readEvidence([...txids].slice(0, budget.proofTxs), deps.readTx, budget.proofInputs) : {};
 
   const checked = new Map<string, ClaimsCheck>();
   for (const [a, payload] of targets) {

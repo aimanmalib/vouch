@@ -6,7 +6,19 @@ import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { npubEncode } from 'nostr-tools/nip19';
 import type { Filter } from 'nostr-tools/filter';
 import { binToBase64, CashAddressType, encodeCashAddress, flattenBinArray, hash160, secp256k1 } from '@bitauth/libauth';
-import { lookupIdentities, readEvidence, relayPool, MAX_AUTHORS_PER_ADDRESS, MAX_CHECKS, type RelayQuery, type TxReader } from '@/lib/tambatLookup';
+import {
+  lookupIdentities,
+  readEvidence,
+  relayPool,
+  MAX_AUTHORS_PER_ADDRESS,
+  MAX_CHECKS,
+  MAX_TXS_PER_EVENT,
+  PAGE_BUDGET,
+  WALL_BUDGET,
+  type RelayQuery,
+  type TxReader,
+} from '@/lib/tambatLookup';
+import { WALL_BADGES_MAX } from '@/lib/wall';
 import { MAX_EVENTS_PER_AUTHOR } from '@/lib/tambat';
 import { parseRelays, parseTambatUrl, relaysText, DEFAULT_TAMBAT_RELAYS, DEFAULT_TAMBAT_URL, tambatLookupUrl } from '@/lib/config';
 import { mainnetP2pkh, messageHash, verificationText } from '@/lib/tambat';
@@ -257,6 +269,66 @@ describe('lookupIdentities', () => {
   });
 });
 
+describe('budgets: a wall card’s share', () => {
+  it('a whole wall of cards costs no more than one look-up at PAGE_BUDGET', () => {
+    const reads = (b: typeof PAGE_BUDGET) => b.proofTxs * (1 + b.proofInputs);
+    expect(WALL_BADGES_MAX * WALL_BUDGET.checks).toBeLessThanOrEqual(PAGE_BUDGET.checks);
+    expect(WALL_BADGES_MAX * WALL_BUDGET.events).toBeLessThanOrEqual(PAGE_BUDGET.events);
+    expect(WALL_BADGES_MAX * reads(WALL_BUDGET)).toBeLessThanOrEqual(reads(PAGE_BUDGET));
+    // Every claim in an author's newest event must pass: a card reads as many proofs as one event is checked by.
+    expect(WALL_BUDGET.proofTxs).toBeGreaterThanOrEqual(MAX_TXS_PER_EVENT);
+  });
+
+  it('a card checks a genuine link whose newest event proves two addresses on chain', async () => {
+    const L = V.twoTxProofs;
+    const deps = () => ({ query: relays([L.event]).query, readTx: chain(L.txs) });
+    expect((await lookupIdentities([L.address], deps(), WALL_BUDGET)).get(L.address)).toMatchObject({ state: 'linked', proof: 'tx', pubkey: L.event.pubkey });
+    // With one proof read, the event's other claim stays unread, and an event counts only when every claim passes.
+    expect((await lookupIdentities([L.address], deps(), { ...WALL_BUDGET, proofTxs: 1 })).get(L.address)).toEqual({ state: 'unchecked' });
+  });
+
+  it('asks each relay for at most the budget’s events', async () => {
+    const k = ownLink(30);
+    const wall = relays([k.event]);
+    expect((await lookupIdentities([k.address], { query: wall.query, readTx: noChain }, WALL_BUDGET)).get(k.address)).toMatchObject({ state: 'linked' });
+    expect(wall.asked[0]).toMatchObject({ '#i': expect.any(Array), limit: WALL_BUDGET.events });
+    const page = relays([k.event]);
+    await lookupIdentities([k.address], { query: page.query, readTx: noChain });
+    expect(page.asked[0]).toMatchObject({ limit: PAGE_BUDGET.events });
+  });
+
+  it('stops after the budget’s claim checks: not fully checked, never "not linked"', async () => {
+    const k = ownLink(31);
+    // Claims of the address by another author come first (each fails the cheap check, and each counts); past
+    // WALL_BUDGET.checks of them the wall card stops looking.
+    const junk = Array.from({ length: WALL_BUDGET.checks + 1 }, (_, i) => ({
+      ...k.event,
+      pubkey: 'cd'.repeat(32),
+      id: (i + 1).toString(16).padStart(64, '0'),
+      sig: 'ab'.repeat(64),
+    }));
+    const events = [...junk, k.event];
+    const card = await lookupIdentities([k.address], { query: relays(events).query, readTx: noChain }, WALL_BUDGET);
+    expect(card.get(k.address)).toEqual({ state: 'unchecked' });
+    const page = await lookupIdentities([k.address], { query: relays(events).query, readTx: noChain });
+    expect(page.get(k.address)).toMatchObject({ state: 'linked', pubkey: getPublicKey(k.sk) });
+  });
+
+  it('reads at most the budget’s proof transactions, each spending at most its inputs', async () => {
+    const D = V.bitcoincashDialect;
+    const txs = { [T.txid]: T.raw, ...T.sources, [D.txid]: D.raw, ...D.sources };
+    const both = () => ({ query: relays([T.event, D.event]).query, readTx: chain(txs) });
+    const full = await lookupIdentities([T.address, D.address], both());
+    expect([full.get(T.address)?.state, full.get(D.address)?.state]).toEqual(['linked', 'linked']);
+    const one = await lookupIdentities([T.address, D.address], both(), { ...PAGE_BUDGET, proofTxs: 1 });
+    expect([one.get(T.address)?.state, one.get(D.address)?.state].sort()).toEqual(['linked', 'unchecked']);
+    // A proof spending more coins than the budget reads isn't read: unchecked, not failed. A genuine one fits a card's.
+    expect((await lookupIdentities([T.address], both(), { ...WALL_BUDGET, proofInputs: 0 })).get(T.address)).toEqual({ state: 'unchecked' });
+    expect((await lookupIdentities([T.address], both(), WALL_BUDGET)).get(T.address)).toMatchObject({ state: 'linked', proof: 'tx' });
+    expect(await readEvidence([T.txid], chain(txs), 0)).toEqual({});
+  });
+});
+
 describe('config', () => {
   it('takes wss:// relays from the env list and falls back to the defaults', () => {
     expect(parseRelays(undefined)).toEqual(DEFAULT_TAMBAT_RELAYS);
@@ -407,5 +479,64 @@ describe('relayPool: a relay that doesn’t finish answering', () => {
     const k = ownLink(19);
     const ids = await run((_, f) => (f.kinds?.[0] === 10011 ? [k.event] : []), (url) => url === A, k.address);
     expect(ids).toMatchObject({ state: 'linked', pubkey: getPublicKey(k.sk) });
+  });
+});
+
+describe('relayPool: shared by look-ups', () => {
+  /** Relays that answer every REQ with EOSE; `refuse` turns new connections away, `drop()` closes the open ones. */
+  function switchableSockets() {
+    const state = { refuse: false, open: [] as Array<{ readyState: number; onclose: ((ev: unknown) => void) | null }> };
+    class SwitchSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onclose: ((ev: unknown) => void) | null = null;
+      onerror: ((ev?: unknown) => void) | null = null;
+      constructor(public url: string) {
+        setTimeout(() => {
+          if (state.refuse) {
+            this.readyState = 3;
+            this.onerror?.({ message: 'refused' });
+            this.onclose?.({ code: 1006 });
+            return;
+          }
+          this.readyState = 1;
+          state.open.push(this);
+          this.onopen?.();
+        }, 1);
+      }
+      send(raw: string) {
+        const msg = JSON.parse(raw) as [string, string];
+        if (msg[0] === 'REQ') setTimeout(() => this.onmessage?.({ data: JSON.stringify(['EOSE', msg[1]]) }), 1);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    const drop = () => {
+      for (const s of state.open.splice(0)) {
+        s.readyState = 3;
+        s.onclose?.({ code: 1006 });
+      }
+    };
+    return { socket: SwitchSocket as unknown as typeof WebSocket, state, drop };
+  }
+
+  it('counts the relays each query reached, not every relay the pool ever reached', async () => {
+    const f = switchableSockets();
+    const pool = relayPool(['wss://a.example', 'wss://b.example'], 300, f.socket);
+    try {
+      expect(await pool.query({ kinds: [10011], limit: 1 })).toMatchObject({ reached: 2, answered: 2 });
+      f.state.refuse = true;
+      f.drop();
+      await new Promise((r) => setTimeout(r, 5));
+      expect(await pool.query({ kinds: [10011], limit: 1 })).toMatchObject({ reached: 0, answered: 0 });
+    } finally {
+      pool.close();
+    }
   });
 });

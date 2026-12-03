@@ -10,7 +10,9 @@ const { NextRequest } = await import('next/server');
 const get = (query: string) => GET(new NextRequest(`http://localhost/api/wall?${query}`));
 
 describe('GET /api/wall identities read', () => {
-  it('answers with no-store and only the identities, for either network', async () => {
+  // Without a registry the store holds only the seeds, none with badges on, so the body is empty here; what the read
+  // carries (and leaves out) is tested on readWallIdentities in test/wall.test.ts.
+  it('answers with no-store, for either network', async () => {
     for (const network of ['chipnet', 'mainnet'] as const) {
       const res = await get(`network=${network}&identities=1`);
       expect(res.status).toBe(200);

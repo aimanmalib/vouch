@@ -2,35 +2,14 @@
 // Identity badges: is the staker's key on this pledge linked to a Nostr key with Tambat (NIP-39)? Checked in this
 // browser (src/lib/tambatLookup.ts); the link opens Tambat's step-by-step check of the same link (a third-party site).
 import { useEffect, useState } from 'react';
-import type { Identity, RelayQuery } from '@/lib/tambatLookup';
-import { sharedRunner } from '@/lib/sharedPool';
+import type { Identity } from '@/lib/tambatLookup';
+import { identityLookups } from '@/lib/identityLookups';
 import { shortNpub } from '@/lib/format';
 import { TAMBAT_HOST, TAMBAT_RELAYS_TEXT, tambatLookupUrl } from '@/lib/config';
 import { mainnetSpelling } from '@/lib/network';
 
-const CACHE_MS = 60_000;
-const cache = new Map<string, { at: number; value: Promise<Map<string, Identity>> }>();
-/** Look-ups running at once. They share one relay pool, so a wall of cards opens one connection to each relay. */
-const MAX_LOOKUPS = 4;
-let runLookup: (<T>(task: (relays: { query: RelayQuery }) => Promise<T>) => Promise<T>) | null = null;
-
-/**
- * One look-up per set of addresses, shared by every badge that asks within a minute. The checking code is loaded only
- * here, so pages without badges don't download it.
- */
-function lookupCached(addresses: string[]): Promise<Map<string, Identity>> {
-  const key = addresses.join(',');
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
-  const value = import('@/lib/tambatLookup')
-    .then(({ chainTxReader, lookupIdentities, relayPool }) => {
-      runLookup ??= sharedRunner(() => relayPool(), MAX_LOOKUPS);
-      return runLookup((relays) => lookupIdentities(addresses, { query: relays.query, readTx: chainTxReader }));
-    })
-    .catch(() => new Map<string, Identity>(addresses.map((a) => [a, { state: 'unreachable' }])));
-  cache.set(key, { at: Date.now(), value });
-  return value;
-}
+/** Look-ups for every badge in this tab. The checking code is loaded only here, so pages without badges don't download it. */
+const lookup = identityLookups(() => import('@/lib/tambatLookup'));
 
 /** The identity of each address, or null while they're being checked. */
 export function useIdentities(addresses: readonly string[]): Map<string, Identity> | null {
@@ -38,13 +17,11 @@ export function useIdentities(addresses: readonly string[]): Map<string, Identit
   const [result, setResult] = useState<{ key: string; map: Map<string, Identity> } | null>(null);
   useEffect(() => {
     if (!key) return;
-    let live = true;
-    void lookupCached(key.split(',')).then((map) => {
-      if (live) setResult({ key, map });
+    const leave = new AbortController();
+    void lookup(key.split(','), 'page', leave.signal).then((map) => {
+      if (map && !leave.signal.aborted) setResult({ key, map });
     });
-    return () => {
-      live = false;
-    };
+    return () => leave.abort();
   }, [key]);
   return result?.key === key ? result.map : null;
 }
@@ -52,26 +29,25 @@ export function useIdentities(addresses: readonly string[]): Map<string, Identit
 const NONE: ReadonlyMap<string, Identity> = new Map();
 
 /**
- * The identity of each address, each looked up on its own, as its pledge page does: one address's relay spam or proof
- * transactions can't use up another's bounds. They start in the order given, MAX_LOOKUPS at a time; an address is missing
- * from the map until its own look-up is done.
+ * The identity of each wall card's address, each looked up on its own with WALL_BUDGET (src/lib/tambatLookup.ts): one
+ * address's relay spam or proof transactions use up only its own share, and the wall as a whole stays within the bounds
+ * of one look-up for all of them. They start in the order given, MAX_LOOKUPS at a time; those still queued when the wall
+ * goes away (or shows another network) leave the queue. An address is missing from the map until its own look-up is done.
  */
 export function useIdentitiesEach(addresses: readonly string[]): ReadonlyMap<string, Identity> {
   const key = [...new Set(addresses)].join(',');
   const [found, setFound] = useState<{ key: string; map: ReadonlyMap<string, Identity> }>({ key: '', map: NONE });
   useEffect(() => {
     if (!key) return;
-    let live = true;
+    const leave = new AbortController();
     for (const a of key.split(',')) {
-      void lookupCached([a]).then((map) => {
-        if (!live) return;
+      void lookup([a], 'wall', leave.signal).then((map) => {
+        if (!map || leave.signal.aborted) return;
         const identity = map.get(a) ?? { state: 'unreachable' as const };
         setFound((prev) => ({ key, map: new Map(prev.key === key ? prev.map : NONE).set(a, identity) }));
       });
     }
-    return () => {
-      live = false;
-    };
+    return () => leave.abort();
   }, [key]);
   return found.key === key ? found.map : NONE;
 }
