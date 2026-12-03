@@ -1,6 +1,6 @@
 'use client';
-// Identity badges: is a key on this pledge linked to a Nostr key with Tambat (NIP-39)? Checked in this browser
-// (src/lib/tambatLookup.ts); the link opens Tambat's step-by-step check of the same link.
+// Identity badges: is the staker's key on this pledge linked to a Nostr key with Tambat (NIP-39)? Checked in this
+// browser (src/lib/tambatLookup.ts); the link opens Tambat's step-by-step check of the same link (a third-party site).
 import { useEffect, useState } from 'react';
 import type { Identity } from '@/lib/tambatLookup';
 import { shortNpub } from '@/lib/format';
@@ -49,15 +49,7 @@ export function useIdentities(addresses: readonly string[]): Map<string, Identit
   return result?.key === key ? result.map : null;
 }
 
-function Check() {
-  return (
-    <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false">
-      <path d="M2.5 6.4 5 8.8l4.6-5.6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** One line under a staker or verifier: the Nostr key this address is linked to, or why there's none to show. */
+/** One line under the staker: the Nostr key this address is linked to, or why there's none to show. */
 export function IdentityBadge({ address, identity, label }: { address: string; identity: Identity | null | undefined; label?: string }) {
   const lead = label ? <span className="id-label">{label}</span> : null;
   if (!identity) {
@@ -72,19 +64,15 @@ export function IdentityBadge({ address, identity, label }: { address: string; i
     return (
       <div className="id-line" aria-live="polite" data-testid="id-linked">
         {lead}
-        <span className="badge id-badge" title={`Checked in your browser: the key of ${address} signed for this Nostr key${identity.proof === 'tx' ? ' (on-chain proof)' : ''}.`}>
-          <Check />
-          <span className="id-sr">Linked to </span>
-          Nostr
+        <span
+          className="badge id-badge"
+          title={`Checked in your browser: the key of ${address} signed for this Nostr key${identity.proof === 'tx' ? ' (on-chain proof)' : ''}.`}
+        >
+          Tambat link
         </span>
         <a className="id-who" href={tambatLookupUrl(identity.npub)} target="_blank" rel="noreferrer" title={identity.npub}>
-          {identity.name ? (
-            <>
-              {identity.name} <span className="id-npub">{shortNpub(identity.npub)}</span>
-            </>
-          ) : (
-            <span className="id-npub">{shortNpub(identity.npub)}</span>
-          )}
+          <span className="id-npub">{shortNpub(identity.npub)}</span>
+          {identity.name ? <span className="id-name"> {identity.name} (self-chosen)</span> : null}
         </a>
       </div>
     );
@@ -110,11 +98,13 @@ export function IdentityBadge({ address, identity, label }: { address: string; i
   );
 }
 
-/** Said once under the badges: what was checked, and that profile names are self-chosen. */
+/** Said once under the badge: what was checked, that names are self-chosen, and that this page talks to third-party relays and Tambat. */
 export function IdentityNote() {
   return (
     <p className="footnote id-note" data-testid="id-note">
-      Nostr links are Tambat links (NIP-39), checked in your browser: each key signed for its Nostr key. Profile names are chosen by their owners.
+      Tambat links (NIP-39) are checked in your browser: the staker’s key signed for its Nostr key. Profile names are
+      chosen by their owners. This page connects to the default public Nostr relays, which see your IP and the address
+      being looked up. Badge links go to tambat.sasateguh.com, a third-party site.
     </p>
   );
 }

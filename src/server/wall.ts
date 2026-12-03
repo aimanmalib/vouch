@@ -300,16 +300,12 @@ export async function readWall(network: BchNetwork, deps: ReadDeps): Promise<Wal
 }
 
 /**
- * Full P2PKH addresses of the staker and the verifiers (the demo verifier left out: it's this app's key), for the public
- * page of a pledge whose staker turned identity badges on. The visitor's browser looks their Tambat links up
- * (src/lib/tambatLookup.ts). Only the one-pledge read carries them; the wall and "My vouches" lists never do.
+ * The staker's full P2PKH address, for the public page of a pledge whose staker turned identity badges on. The visitor's
+ * browser looks its Tambat link up (src/lib/tambatLookup.ts). Only the one-pledge read carries it; the wall and
+ * "My vouches" lists never do. Verifier addresses are not included.
  */
-function identityOf(t: PledgeTerms, network: BchNetwork, demo: string | null): NonNullable<WallCard['identity']> {
-  const keys = t.version === 2 ? (t.verifierPubkeys ?? []) : [t.verifierPubkey];
-  return {
-    staker: stakerP2pkhAddress(hexToBin(t.stakerPubkey), network),
-    verifiers: keys.filter((k) => !demo || k.toLowerCase() !== demo).map((k) => stakerP2pkhAddress(hexToBin(k), network)),
-  };
+function identityOf(t: PledgeTerms, network: BchNetwork): NonNullable<WallCard['identity']> {
+  return { staker: stakerP2pkhAddress(hexToBin(t.stakerPubkey), network) };
 }
 
 function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: number, tip: number | null, withIdentity = false): WallCard {
@@ -340,7 +336,7 @@ function cardFrom(row: ListingRow, d: DerivedState, demo: string | null, now: nu
     ...(d.endTxid ? { endTxid: d.endTxid } : {}),
     contractAddress: row.contractAddress,
     legacy: row.legacy,
-    ...(withIdentity && row.showIdentity ? { identity: identityOf(t, row.network, demo) } : {}),
+    ...(withIdentity && row.showIdentity ? { identity: identityOf(t, row.network) } : {}),
   };
 }
 

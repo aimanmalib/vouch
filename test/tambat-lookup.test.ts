@@ -8,7 +8,7 @@ import type { Filter } from 'nostr-tools/filter';
 import { binToBase64, CashAddressType, encodeCashAddress, flattenBinArray, hash160, secp256k1 } from '@bitauth/libauth';
 import { lookupIdentities, readEvidence, relayPool, MAX_AUTHORS_PER_ADDRESS, MAX_CHECKS, type RelayQuery, type TxReader } from '@/lib/tambatLookup';
 import { MAX_EVENTS_PER_AUTHOR } from '@/lib/tambat';
-import { parseRelays, DEFAULT_TAMBAT_RELAYS, tambatLookupUrl } from '@/lib/config';
+import { parseRelays, parseTambatUrl, DEFAULT_TAMBAT_RELAYS, DEFAULT_TAMBAT_URL, tambatLookupUrl } from '@/lib/config';
 import { mainnetP2pkh, messageHash, verificationText } from '@/lib/tambat';
 
 const V = JSON.parse(readFileSync(new URL('./fixtures/tambat-links.json', import.meta.url), 'utf8'));
@@ -264,6 +264,19 @@ describe('config', () => {
     expect(parseRelays(' wss://a.example , https://b.example, wss://a.example,javascript:alert(1)')).toEqual(['wss://a.example']);
     expect(parseRelays('ws://insecure.example')).toEqual(DEFAULT_TAMBAT_RELAYS);
     expect(tambatLookupUrl('npub1x y')).toMatch(/\/lookup\?q=npub1x%20y$/);
+  });
+
+  it('takes only an https:// Tambat URL and falls back to the default', () => {
+    expect(parseTambatUrl(undefined)).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('   ')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('http://insecure.example')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('javascript:alert(1)')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('wss://relay.example')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('not a url')).toBe(DEFAULT_TAMBAT_URL);
+    expect(parseTambatUrl('https://tambat.example/')).toBe('https://tambat.example');
+    expect(parseTambatUrl(' https://tambat.example/path/ ')).toBe('https://tambat.example/path');
+    expect(parseTambatUrl(DEFAULT_TAMBAT_URL)).toBe(DEFAULT_TAMBAT_URL);
   });
 });
 

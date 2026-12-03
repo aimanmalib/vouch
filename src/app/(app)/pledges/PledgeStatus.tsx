@@ -140,15 +140,11 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
   const [nameDraft, setNameDraft] = useState(pledge.verifierName ?? '');
   const [proofDraft, setProofDraft] = useState(pledge.proof ?? '');
   const [identityDraft, setIdentityDraft] = useState(!!pledge.showIdentity);
+  // Look-ups start only once the flag is on from the server, or after a successful Save that turned it on — never on an unsaved tick.
+  const [identityOn, setIdentityOn] = useState(!!pledge.showIdentity);
   const [displayMsg, setDisplayMsg] = useState<string | null>(null);
-  // What the public page will check when identity badges are on: this pledge's staker and verifier keys (not the demo's).
-  const ownIdentity = {
-    staker: stakerP2pkhAddress(hexToBin(pledge.stakerPubkey), pledge.network),
-    verifiers: (quorum ? (pledge.verifiers ?? []).filter((v) => v.kind !== 'demo' && v.pubkey !== demo.pubkey).map((v) => v.pubkey) : isDemo ? [] : [pledge.verifierPubkey]).map((k) =>
-      stakerP2pkhAddress(hexToBin(k), pledge.network),
-    ),
-  };
-  const previewIds = useIdentities(identityDraft && pledge.listedAt && canListHere(pledge) ? [ownIdentity.staker, ...ownIdentity.verifiers] : []);
+  const stakerAddress = stakerP2pkhAddress(hexToBin(pledge.stakerPubkey), pledge.network);
+  const previewIds = useIdentities(identityOn && identityDraft && pledge.listedAt && canListHere(pledge) ? [stakerAddress] : []);
   async function listHere() {
     setWallBusy(true);
     setWallErr(null);
@@ -164,7 +160,10 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
     const res = await updateListedDisplay(pledge, { verifierName: nameDraft.trim(), proof: proofDraft.trim(), showIdentity: identityDraft });
     setWallBusy(false);
     if (!res.ok) setWallErr(res.error);
-    else setDisplayMsg('Saved on the public page.');
+    else {
+      setDisplayMsg('Saved on the public page.');
+      setIdentityOn(identityDraft);
+    }
   }
 
   async function askFriend() {
@@ -645,25 +644,32 @@ export function PledgeStatus({ pledge }: { pledge: StoredPledge }) {
                   <span>
                     <b>Show Nostr identity badges</b>
                     <span className="choice-help">
-                      Visitors’ browsers check whether your key and your verifier’s are linked to Nostr keys with Tambat. This puts your full address and
-                      your verifier’s on the public page.
+                      Visitors’ browsers check whether your key is linked to a Nostr key with Tambat. This puts your full
+                      address on the public page. Their browsers connect to the default public Nostr relays, which see
+                      their IP and the address being looked up. Badge links go to tambat.sasateguh.com, a third-party
+                      site. Relays are not contacted until you save.
                     </span>
                   </span>
                 </label>
                 {identityDraft && (
                   <div className="id-preview" data-testid="id-preview">
-                    <IdentityBadge address={ownIdentity.staker} identity={previewIds?.get(ownIdentity.staker)} label="You" />
-                    {ownIdentity.verifiers.map((a, i) => (
-                      <IdentityBadge key={a} address={a} identity={previewIds?.get(a)} label={ownIdentity.verifiers.length > 1 ? `Verifier ${i + 1}` : 'Verifier'} />
-                    ))}
-                    {previewIds?.get(ownIdentity.staker)?.state === 'not_linked' && (
-                      <p className="hint" data-testid="id-link-hint">
-                        To show your badge, link <span className="addr">{stakerP2pkhAddress(hexToBin(pledge.stakerPubkey), 'mainnet')}</span> (the address of the key this
-                        pledge uses) to your Nostr key at{' '}
-                        <a href={TAMBAT_URL} target="_blank" rel="noreferrer">
-                          Tambat
-                        </a>
-                        .
+                    {identityOn ? (
+                      <>
+                        <IdentityBadge address={stakerAddress} identity={previewIds?.get(stakerAddress)} label="You" />
+                        {previewIds?.get(stakerAddress)?.state === 'not_linked' && (
+                          <p className="hint" data-testid="id-link-hint">
+                            To show your badge, link <span className="addr">{stakerP2pkhAddress(hexToBin(pledge.stakerPubkey), 'mainnet')}</span> (the address of the key this
+                            pledge uses) to your Nostr key at{' '}
+                            <a href={TAMBAT_URL} target="_blank" rel="noreferrer">
+                              Tambat
+                            </a>
+                            .
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="hint" data-testid="id-save-first">
+                        Save on the public page to check this key. Relays are not contacted until then.
                       </p>
                     )}
                   </div>

@@ -25,7 +25,7 @@ export function PublicPledge({ id }: { id: string }) {
   const [missing, setMissing] = useState(false);
   // Identity badges, when the staker turned them on (the owner sees their own controls instead).
   const identity = mine ? undefined : card?.identity;
-  const ids = useIdentities(identity ? [identity.staker, ...identity.verifiers] : []);
+  const ids = useIdentities(identity ? [identity.staker] : []);
 
   useEffect(() => {
     let live = true;
@@ -140,9 +140,6 @@ export function PublicPledge({ id }: { id: string }) {
                   Name given by the staker, not a verified identity.
                 </span>
               )}
-              {identity?.verifiers.map((a, i) => (
-                <IdentityBadge key={a} address={a} identity={ids?.get(a)} label={identity.verifiers.length > 1 ? `Verifier ${i + 1}` : undefined} />
-              ))}
             </dd>
           </div>
           <div className="kv-row">

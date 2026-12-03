@@ -103,10 +103,10 @@ export interface WallCard {
   legacy: boolean;
   /**
    * Only on the one-pledge read (`GET /api/wall?id=`, not cached at the edge) and only when the staker turned on identity
-   * badges: the full P2PKH addresses of the staker and of the verifiers (the demo verifier left out), so a visitor's
-   * browser can check which Nostr keys they're linked to (src/lib/tambatLookup.ts).
+   * badges: the staker's full P2PKH address, so a visitor's browser can check which Nostr key it is linked to
+   * (src/lib/tambatLookup.ts). Verifier addresses are never included.
    */
-  identity?: { staker: string; verifiers: string[] };
+  identity?: { staker: string };
 }
 
 export interface WallStats {

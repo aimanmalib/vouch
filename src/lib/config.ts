@@ -13,7 +13,7 @@ export const EMBER_ADDRESS = process.env.NEXT_PUBLIC_EMBER_ADDRESS || '';
 
 // Identity badges (src/lib/tambatLookup.ts). NEXT_PUBLIC_TAMBAT_RELAYS: comma-separated wss:// relays asked for Tambat
 // links (unset or no valid URL = the defaults below). NEXT_PUBLIC_TAMBAT_URL: the Tambat site a badge links to for the
-// full step-by-step check (the badge itself is checked in the visitor's browser, not there).
+// full step-by-step check (https:// only; the badge itself is checked in the visitor's browser, not there).
 export const DEFAULT_TAMBAT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://relay.snort.social', 'wss://nostr.mom'];
 
 /** wss:// URLs from a comma-separated list, deduplicated; anything else is dropped. Empty result = the defaults. */
@@ -32,6 +32,20 @@ export function parseRelays(list: string | undefined): string[] {
 }
 
 export const TAMBAT_RELAYS = parseRelays(process.env.NEXT_PUBLIC_TAMBAT_RELAYS);
-export const TAMBAT_URL = (process.env.NEXT_PUBLIC_TAMBAT_URL || 'https://tambat.sasateguh.com').replace(/\/+$/, '');
+
+export const DEFAULT_TAMBAT_URL = 'https://tambat.sasateguh.com';
+
+/** An https:// URL with no trailing slash; anything else (including http or javascript) is the default. */
+export function parseTambatUrl(raw: string | undefined): string {
+  const s = (raw ?? '').trim().replace(/\/+$/, '');
+  try {
+    if (s && new URL(s).protocol === 'https:') return s;
+  } catch {
+    /* not a URL */
+  }
+  return DEFAULT_TAMBAT_URL;
+}
+
+export const TAMBAT_URL = parseTambatUrl(process.env.NEXT_PUBLIC_TAMBAT_URL);
 /** Tambat's look-up page for an npub or address: every check, step by step. */
 export const tambatLookupUrl = (q: string) => `${TAMBAT_URL}/lookup?q=${encodeURIComponent(q)}`;

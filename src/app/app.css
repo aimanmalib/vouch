@@ -151,10 +151,10 @@
 .id-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 0; font-size: 0.875rem; line-height: 1.4; }
 .id-line .badge { padding: 2px 8px; gap: 4px; }
 .id-label { font-family: var(--font-mono); font-size: max(12px, 0.75rem); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted); }
-.id-who { font-weight: 600; overflow-wrap: anywhere; }
+.id-who { overflow-wrap: anywhere; }
 .id-npub { font-family: var(--font-mono); font-weight: 400; }
+.id-name { font-weight: 400; color: var(--ink-muted); }
 .id-muted { color: var(--ink-muted); }
-.id-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .id-note { margin-top: 12px; }
 .id-choice { margin-top: 12px; cursor: pointer; }
 .id-preview { margin: 8px 0 12px; }
