@@ -6,10 +6,11 @@
 // checked against its txid and run through the BCH virtual machine.
 //
 // Relays can send anything, and anyone can publish events that name an address. Nothing a relay sends can make a key
-// show as linked when it isn't: events are checked here (not by the relay pool, which would check every one), each
-// author's events are looked at apart from everyone else's, and a look-up that had to stop short says "unchecked",
-// never "linked" or "not linked".
-import { AbstractSimplePool } from 'nostr-tools/abstract-pool';
+// show as linked when it isn't: each relay is asked on its own (so one relay's answer can't stand in for another's),
+// events are checked here and only the ones that matter, and each author's events are looked at apart from everyone
+// else's. A look-up that had to stop short never says "not linked", and says "linked" only for a link it checked to the
+// end, with that author's newest events read in full.
+import { AbstractSimplePool, type SubCloser } from 'nostr-tools/abstract-pool';
 import type { Filter } from 'nostr-tools/filter';
 import { binToHex, decodeTransaction, hashTransaction, hexToBin } from '@bitauth/libauth';
 import type { NetworkProvider } from 'cashscript';
@@ -44,13 +45,16 @@ export type Identity =
   /** No relay answered, so nothing was checked either way. */
   | { state: 'unreachable' };
 
-/** Asks relays for events matching `filter`. Must not reject: resolves with what arrived and how many relays answered. */
-export type RelayQuery = (filter: Filter) => Promise<{ events: unknown[]; reached: number }>;
+/**
+ * Asks relays for events matching `filter`. Must not reject: resolves with what arrived, how many relays answered, and
+ * `full` when some relay sent as many events as the filter's limit (so it may have left some out).
+ */
+export type RelayQuery = (filter: Filter) => Promise<{ events: unknown[]; reached: number; full?: boolean }>;
 /** Raw hex of a mainnet transaction, or null when it can't be read. Must not reject. */
 export type TxReader = (txid: string) => Promise<string | null>;
 
 // Bounds on the work relays can cause. Past any of them the answer is "unchecked".
-/** Claim checks in the first round (each at most one BCH signature recovery). */
+/** Claim checks in the first round (each at most one BCH signature recovery, see `targetClaim`). */
 export const MAX_CHECKS = 2000;
 /** Authors followed for one address: a key is in a handful of genuine links, the rest is relay spam. */
 export const MAX_AUTHORS_PER_ADDRESS = 10;
@@ -58,26 +62,52 @@ export const MAX_AUTHORS_PER_ADDRESS = 10;
 export const MAX_PROOF_TXS = 6;
 export const MAX_TXS_PER_EVENT = 2;
 
+/**
+ * One relay's answer to `filter`, in arrival order. Stops at the filter's limit and says so (`full`): a relay that hits
+ * its own limit may have left events out, and nothing more than the limit is kept.
+ */
+function askRelay(pool: AbstractSimplePool, relay: string, filter: Filter, timeoutMs: number): Promise<{ events: unknown[]; full: boolean }> {
+  const cap = filter.limit ?? Number.POSITIVE_INFINITY;
+  return new Promise((resolve) => {
+    const events: unknown[] = [];
+    const sub: { closer?: SubCloser } = {};
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      // Closing waits for the subscription to have opened; if that failed (the relay went away), there is nothing to close.
+      Promise.resolve(sub.closer?.close()).catch(() => {});
+      resolve({ events, full: events.length >= cap });
+    };
+    sub.closer = pool.subscribeEose([relay], filter, {
+      maxWait: timeoutMs,
+      onevent: (e) => {
+        if (done) return;
+        events.push(e);
+        if (events.length >= cap) finish();
+      },
+      onclose: finish,
+    });
+  });
+}
+
 /** One relay pool for a whole look-up (its rounds reuse the connections); `close` when done. */
-export function relayPool(relays: string[] = TAMBAT_RELAYS, timeoutMs = 4000): { query: RelayQuery; close: () => void } {
+export function relayPool(relays: string[] = TAMBAT_RELAYS, timeoutMs = 4000, socket: typeof WebSocket = globalThis.WebSocket): { query: RelayQuery; close: () => void } {
   const reached = new Set<string>();
   const pool = new AbstractSimplePool({
-    // Every event is checked here, and only the ones that matter: a pool that checked each one a relay sends would let
-    // that relay keep the browser busy.
+    // Events are checked here, and only the ones that matter: a pool that checked each one a relay sends would let that
+    // relay keep the browser busy. Each relay is asked on its own (`askRelay`), because the pool drops an event whose id
+    // it has already seen in the same request: unchecked, a forged copy from one relay would hide the real one from another.
     verifyEvent: () => true,
-    websocketImplementation: globalThis.WebSocket,
+    websocketImplementation: socket,
     // A relay that accepts the connection but never answers must not hold the look-up past its timeout.
     maxWaitForConnection: timeoutMs,
     onRelayConnectionSuccess: (url) => reached.add(url),
   });
   return {
     query: async (filter) => {
-      try {
-        const events = await pool.querySync(relays, filter, { maxWait: timeoutMs });
-        return { events, reached: reached.size };
-      } catch {
-        return { events: [], reached: reached.size };
-      }
+      const answers = await Promise.all(relays.map((r) => askRelay(pool, r, filter, timeoutMs).catch(() => ({ events: [] as unknown[], full: false }))));
+      return { events: answers.flatMap((a) => a.events), reached: reached.size, full: answers.some((a) => a.full) };
     },
     close: () => pool.destroy(),
   };
@@ -154,7 +184,8 @@ export async function lookupIdentities(addresses: string[], deps: { query: Relay
   const candidates = new Map<string, Array<{ e: Event; tx: boolean }>>([...targets.keys()].map((a) => [a, []]));
   const seen = new Set<string>();
   let checks = 0;
-  let stoppedShort = false;
+  // A relay that sent a full page may have left the real link out: then "not linked" can't be said.
+  let stoppedShort = !!found.full;
   for (const e of found.events) {
     if (!isEventShape(e) || e.kind !== LINK_KIND || seen.has(`${e.id}:${e.sig}`)) continue;
     seen.add(`${e.id}:${e.sig}`);
@@ -183,7 +214,12 @@ export async function lookupIdentities(addresses: string[], deps: { query: Relay
 
   // Round 2: each claimant's newest event decides (a newer one without the claim revokes it). Events are sorted by
   // author before anything is looked at, so one author's flood can't push out another author's revocation.
-  const latest = claimants.length ? await deps.query({ kinds: [LINK_KIND], authors: claimants, limit: claimants.length * MAX_EVENTS_PER_AUTHOR }) : { events: [] };
+  const latest: Awaited<ReturnType<RelayQuery>> = claimants.length
+    ? await deps.query({ kinds: [LINK_KIND], authors: claimants, limit: claimants.length * MAX_EVENTS_PER_AUTHOR })
+    : { events: [], reached: found.reached };
+  // A relay keeps only an author's newest kind 10011 event, so a full page here means something unusual: a revocation
+  // may be among what was left out, so no link from this round is called "linked".
+  const revocationsCut = !!latest.full;
   const byAuthor = new Map<string, unknown[]>(claimants.map((pk) => [pk, []]));
   for (const e of [...[...candidates.values()].flat().map((c) => c.e), ...latest.events]) {
     const pk = (e as { pubkey?: unknown } | null)?.pubkey;
@@ -218,11 +254,14 @@ export async function lookupIdentities(addresses: string[], deps: { query: Relay
         if (!best || r.createdAt > best.createdAt) best = r;
       } else if (r.why === 'tx_unread') unsure = true;
     }
-    out.set(a, best ? { state: 'linked', npub: best.npub, pubkey: best.pubkey, proof: best.proof } : { state: unsure ? 'unchecked' : 'not_linked' });
+    if (best && revocationsCut) out.set(a, { state: 'unchecked' });
+    else out.set(a, best ? { state: 'linked', npub: best.npub, pubkey: best.pubkey, proof: best.proof } : { state: unsure ? 'unchecked' : 'not_linked' });
   }
 
-  if (profiles && [...out.values()].some((i) => i.state === 'linked')) {
-    const { events } = await profiles;
+  // Always waited for, so no request is still out when the caller closes the pool.
+  const named = profiles ? await profiles : null;
+  if (named && [...out.values()].some((i) => i.state === 'linked')) {
+    const { events } = named;
     for (const [a, i] of out) {
       if (i.state !== 'linked') continue;
       const name = profileName(events, i.pubkey);

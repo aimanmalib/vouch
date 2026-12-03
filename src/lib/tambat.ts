@@ -327,13 +327,13 @@ export function checkClaims(event: Event, txs: Record<string, TxEvidence> = {}):
 }
 
 /**
- * A quick look at the claim for `target` alone (the event's own signature isn't checked here): 'message' when its signed
- * message checks out, 'tx' when it rests on a transaction not read yet, null when it can't be a link for this key. A
- * look-up uses it to drop relay spam that names an address before spending more work on it; `checkClaims` does the rest.
+ * A quick look at the claim for `target` alone (the event's own signature isn't checked here): 'message' as soon as one
+ * signed message for it checks out, 'tx' when it rests on a transaction not read yet, null when it can't be a link for
+ * this key. At most one BCH signature recovery, so relay spam that names an address costs little; `checkClaims` checks
+ * every claim and proof of the author's newest event afterwards.
  */
 export function targetClaim(event: Event, target: Uint8Array): 'message' | 'tx' | null {
   let form: 'message' | 'tx' | null = null;
-  let text: string | null = null;
   for (const c of claimsOf(event) ?? []) {
     if (!c.payload || !same(c.payload, target)) continue;
     for (const p of c.proofs) {
@@ -342,10 +342,8 @@ export function targetClaim(event: Event, target: Uint8Array): 'message' | 'tx' 
         form = 'tx';
         continue;
       }
-      text ??= verificationText(npubEncode(event.pubkey));
-      const key = recoverSigner(text, p.signature);
-      if (!key || !same(hash160(key), target) || binToHex(key.slice(1, 33)) === event.pubkey) return null;
-      form ??= 'message';
+      const key = recoverSigner(verificationText(npubEncode(event.pubkey)), p.signature);
+      return key && same(hash160(key), target) && binToHex(key.slice(1, 33)) !== event.pubkey ? 'message' : null;
     }
   }
   return form;

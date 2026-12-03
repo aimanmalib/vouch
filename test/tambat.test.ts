@@ -1,6 +1,6 @@
 // Tambat identity links (src/lib/tambat.ts): real links read from relays and the chain pass; each way a link can be
 // forged, revoked or misread fails the check meant to catch it.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { npubEncode } from 'nostr-tools/nip19';
@@ -34,6 +34,7 @@ import {
   profileName,
   proofTxids,
   recoverSigner,
+  targetClaim,
   verificationText,
   type Event,
   type TxEvidence,
@@ -227,6 +228,24 @@ describe('on-chain proofs', () => {
     expect(checkTxProof(forged.txid, bch.payload, npub, forged)).toEqual({ error: expect.stringMatching(/^the transaction doesn’t pass the BCH virtual machine/) });
     // A real proof for another address doesn't prove this one.
     expect(checkTxProof(T.txid, bch.payload, npubEncode(T.event.pubkey), { raw: T.raw, sources: T.sources })).toEqual({ error: expect.stringMatching(/no input/) });
+  });
+});
+
+describe('the quick check before an event’s own signature', () => {
+  it('stops at the first signed message that checks out: one recovery, however many claims and proofs', () => {
+    const bch = bchKey(20);
+    const nostr = nostrKey(20);
+    const sig = signMessage(bch.priv, verificationText(npubEncode(nostr.pk)));
+    // 20 claims x 4 proofs of a real signature, under a broken Nostr signature (relays can serve such an event).
+    const tags = Array.from({ length: MAX_CLAIMS }, () => ['i', `bch:${bch.address}`, Array(MAX_PROOFS_PER_CLAIM).fill(sig).join('|')]);
+    const e = { ...link(nostr.sk, tags), sig: 'ab'.repeat(64) };
+    const spy = vi.spyOn(secp256k1, 'recoverPublicKeyCompressed');
+    try {
+      expect(targetClaim(e, bch.payload)).toBe('message');
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

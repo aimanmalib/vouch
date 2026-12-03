@@ -6,7 +6,7 @@ import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { npubEncode } from 'nostr-tools/nip19';
 import type { Filter } from 'nostr-tools/filter';
 import { binToBase64, CashAddressType, encodeCashAddress, flattenBinArray, hash160, secp256k1 } from '@bitauth/libauth';
-import { lookupIdentities, readEvidence, MAX_AUTHORS_PER_ADDRESS, MAX_CHECKS, type RelayQuery, type TxReader } from '@/lib/tambatLookup';
+import { lookupIdentities, readEvidence, relayPool, MAX_AUTHORS_PER_ADDRESS, MAX_CHECKS, type RelayQuery, type TxReader } from '@/lib/tambatLookup';
 import { MAX_EVENTS_PER_AUTHOR } from '@/lib/tambat';
 import { parseRelays, DEFAULT_TAMBAT_RELAYS, tambatLookupUrl } from '@/lib/config';
 import { mainnetP2pkh, messageHash, verificationText } from '@/lib/tambat';
@@ -237,6 +237,17 @@ describe('lookupIdentities', () => {
     expect(ids.get(vAddress)).toMatchObject({ state: 'linked' });
   });
 
+  it('a relay that sent a full page in the first round: no "not linked"', async () => {
+    const query: RelayQuery = async (f) => (f['#i'] ? { events: [], reached: 2, full: true } : { events: [], reached: 2 });
+    expect((await lookupIdentities([P.address], { query, readTx: noChain })).get(P.address)).toEqual({ state: 'unchecked' });
+  });
+
+  it('a full page in the authors round could hide a revocation: no "linked"', async () => {
+    const k = ownLink(13);
+    const query: RelayQuery = async (f) => (f['#i'] ? { events: [k.event], reached: 2 } : f.authors ? { events: [k.event], reached: 2, full: true } : { events: [], reached: 2 });
+    expect((await lookupIdentities([k.address], { query, readTx: noChain })).get(k.address)).toEqual({ state: 'unchecked' });
+  });
+
   it('a P2SH or garbage address is simply not linked, with no relay round', async () => {
     const { query, asked } = relays([P.event]);
     const p2sh = encodeCashAddress({ prefix: 'bitcoincash', type: CashAddressType.p2sh, payload: mainnetP2pkh(P.address)!.payload }).address;
@@ -253,5 +264,76 @@ describe('config', () => {
     expect(parseRelays(' wss://a.example , https://b.example, wss://a.example,javascript:alert(1)')).toEqual(['wss://a.example']);
     expect(parseRelays('ws://insecure.example')).toEqual(DEFAULT_TAMBAT_RELAYS);
     expect(tambatLookupUrl('npub1x y')).toMatch(/\/lookup\?q=npub1x%20y$/);
+  });
+});
+
+/** WebSocket stand-ins for relays: each REQ is answered from `answer(url, filter)` (up to the filter's limit), then EOSE, after `delay(url)` ms. */
+function fakeRelaySockets(answer: (url: string, filter: Filter) => unknown[], delay: (url: string) => number) {
+  class FakeSocket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    readyState = 0;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    onclose: ((ev: unknown) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(public url: string) {
+      setTimeout(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      }, 1);
+    }
+    send(raw: string) {
+      const msg = JSON.parse(raw) as [string, string, Filter];
+      if (msg[0] !== 'REQ') return;
+      const [, sub, filter] = msg;
+      const events = answer(this.url, filter).slice(0, filter.limit ?? Number.POSITIVE_INFINITY);
+      setTimeout(() => {
+        for (const e of events) this.onmessage?.({ data: JSON.stringify(['EVENT', sub, e]) });
+        this.onmessage?.({ data: JSON.stringify(['EOSE', sub]) });
+      }, delay(this.url));
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+  return FakeSocket as unknown as typeof WebSocket;
+}
+
+describe('relayPool: one relay can’t stand in for another', () => {
+  const HOSTILE = 'wss://hostile.example';
+  const HONEST = 'wss://honest.example';
+  const run = async (answer: (hostile: boolean, filter: Filter) => unknown[], address: string) => {
+    const socket = fakeRelaySockets((url, f) => answer(url.includes('hostile'), f), (url) => (url.includes('hostile') ? 2 : 30));
+    const pool = relayPool([HOSTILE, HONEST], 2000, socket);
+    try {
+      return (await lookupIdentities([address], { query: pool.query, readTx: noChain })).get(address);
+    } finally {
+      pool.close();
+    }
+  };
+
+  it('a forged copy of the revocation’s id, sent first by one relay, doesn’t hide the real revocation from another', async () => {
+    const k = ownLink(14);
+    const revoked = finalizeEvent({ kind: 10011, created_at: 200, tags: [], content: '' }, k.sk);
+    const forged = { ...revoked, sig: 'ab'.repeat(64) };
+    const ids = await run((hostile, f) => (f['#i'] ? [k.event] : f.authors ? (hostile ? [forged] : [k.event, revoked]) : []), k.address);
+    expect(ids).toEqual({ state: 'not_linked' });
+  });
+
+  it('a forged copy of a live claim’s id, sent first by one relay, doesn’t hide the real claim from another', async () => {
+    const k = ownLink(15);
+    const forged = { ...k.event, sig: 'ab'.repeat(64) };
+    const ids = await run((hostile, f) => (f['#i'] ? (hostile ? [forged] : [k.event]) : f.authors ? (hostile ? [forged] : [k.event]) : []), k.address);
+    expect(ids).toMatchObject({ state: 'linked', pubkey: getPublicKey(k.sk) });
+  });
+
+  it('a relay that hits the filter’s limit counts as a full page', async () => {
+    const k = ownLink(16);
+    const junk = Array.from({ length: 600 }, (_, i) => ({ ...k.event, id: (i + 1).toString(16).padStart(64, '0'), sig: 'ab'.repeat(64) }));
+    const ids = await run((hostile, f) => (f['#i'] ? (hostile ? junk : []) : []), k.address);
+    expect(ids).toEqual({ state: 'unchecked' });
   });
 });
