@@ -65,3 +65,6 @@ export function shortAddr(a: string, keep = 6): string {
   if (body.length <= keep * 2 + 1) return a;
   return `${prefix ? prefix + ':' : ''}${body.slice(0, keep)}…${body.slice(-keep)}`;
 }
+
+/** npub1abcdef…uvwxyz: the start and end of a Nostr npub, for a badge. */
+export const shortNpub = (npub: string) => (npub.length > 20 ? `${npub.slice(0, 10)}…${npub.slice(-6)}` : npub);

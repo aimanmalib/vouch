@@ -22,6 +22,7 @@
     "@wizardconnect/react": "^0.2.6",
     "cashscript": "^0.14.0",
     "next": "16.4.6",
+    "nostr-tools": "^2.26.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

@@ -10,3 +10,28 @@ export const REPO_URL = process.env.NEXT_PUBLIC_REPO_URL || '';
 export const EMBER_ADDRESS = process.env.NEXT_PUBLIC_EMBER_ADDRESS || '';
 
 // The demo verifier's public key is served by GET /api/verifier (its private key is server-only).
+
+// Identity badges (src/lib/tambatLookup.ts). NEXT_PUBLIC_TAMBAT_RELAYS: comma-separated wss:// relays asked for Tambat
+// links (unset or no valid URL = the defaults below). NEXT_PUBLIC_TAMBAT_URL: the Tambat site a badge links to for the
+// full step-by-step check (the badge itself is checked in the visitor's browser, not there).
+export const DEFAULT_TAMBAT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://relay.snort.social', 'wss://nostr.mom'];
+
+/** wss:// URLs from a comma-separated list, deduplicated; anything else is dropped. Empty result = the defaults. */
+export function parseRelays(list: string | undefined): string[] {
+  const urls = (list ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => {
+      try {
+        return new URL(s).protocol === 'wss:';
+      } catch {
+        return false;
+      }
+    });
+  return urls.length ? [...new Set(urls)] : DEFAULT_TAMBAT_RELAYS;
+}
+
+export const TAMBAT_RELAYS = parseRelays(process.env.NEXT_PUBLIC_TAMBAT_RELAYS);
+export const TAMBAT_URL = (process.env.NEXT_PUBLIC_TAMBAT_URL || 'https://tambat.sasateguh.com').replace(/\/+$/, '');
+/** Tambat's look-up page for an npub or address: every check, step by step. */
+export const tambatLookupUrl = (q: string) => `${TAMBAT_URL}/lookup?q=${encodeURIComponent(q)}`;
